@@ -69,6 +69,7 @@ enum MCPConnection {
     final class Reader {
         private var lines = MCPLines()
         private var ready: ArraySlice<MCPLines.Piece> = []
+        private var buffer = [UInt8](repeating: 0, count: 4096)
         /// POSIX errno from the last failed `read`, or 0 on data / clean EOF.
         private(set) var lastError: Int32 = 0
 
@@ -76,14 +77,13 @@ enum MCPConnection {
         func piece(_ fd: Int32) -> MCPLines.Piece? {
             lastError = 0
             while ready.isEmpty {
-                var buffer = [UInt8](repeating: 0, count: 4096)
-                let n = Darwin.read(fd, &buffer, buffer.count)
+                let n = buffer.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress!, $0.count) }
                 if n < 0 && errno == EINTR { continue }
                 guard n > 0 else {
                     lastError = n < 0 ? errno : 0
                     return nil
                 }
-                ready = lines.feed(Data(buffer.prefix(n)))[...]
+                ready = lines.feed(buffer.prefix(n))[...]
             }
             let next = ready.removeFirst()
             if ready.isEmpty { ready = [] }

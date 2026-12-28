@@ -150,7 +150,7 @@ final class JSONStore<T: Codable>: @unchecked Sendable {
     private var pendingDue: DispatchTime?
     /// Delay of the waiting `pending` save so only a longer delay keeps an earlier deadline. Read and set under `lock`.
     private var pendingDelay: TimeInterval?
-    /// What this store last wrote and the file it left, so the same bytes are not written again. On `persistenceQueue`.
+    /// The last write and the file it left. A failed write leaves no stamp. On `persistenceQueue`.
     private(set) var written: WrittenFile?
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder = {
@@ -355,10 +355,11 @@ final class JSONStore<T: Codable>: @unchecked Sendable {
     }
 
     /// A caller tracking mutations can avoid encoding an unchanged, already saved value even after relaunch.
-    func saveNow(unlessUnchangedSince stamp: FileStamp?, make: () -> T) -> FileStamp? {
+    func saveNow(unlessUnchangedSince stamp: FileStamp?, latestSnapshotIsCurrent: Bool, make: () -> T) -> FileStamp? {
         cancelPending()
         return persistenceQueue.sync {
-            if let stamp, FileStamp(url) == stamp { return stamp }
+            // Read the result of a background snapshot only after its write has finished.
+            if let current = latestSnapshotIsCurrent ? written?.stamp : stamp, FileStamp(url) == current { return current }
             return write(make()) ? written?.stamp : nil
         }
     }
@@ -444,6 +445,8 @@ final class JSONStore<T: Codable>: @unchecked Sendable {
     /// Encodes and writes at once; only on `persistenceQueue`.
     @discardableResult
     func write(_ value: T) -> Bool {
+        let previous = written
+        written = nil
         guard !lock.withLock({ writesBlocked }) else { return false }
         let started = Perf.now()
         defer { Perf.time(.jsonSave, ms: Perf.ms(since: started)) }
@@ -454,7 +457,10 @@ final class JSONStore<T: Codable>: @unchecked Sendable {
         }
         let digest = SHA256.hash(data: data)
         // The same bytes are on disk already: no write, no .bak swap, nothing for a backup or a virus scanner to read.
-        if let written, written.digest == digest, let now = FileStamp(url), now == written.stamp { return true }
+        if let previous, previous.digest == digest, FileStamp(url) == previous.stamp {
+            written = previous
+            return true
+        }
         do {
             try Self.replace(url, with: data)
             written = FileStamp(url).map { WrittenFile(digest: digest, stamp: $0) }

@@ -26,6 +26,7 @@ enum SiteIconLoaderTests {
         ("cache-settles", readingMoreKeysThanCapacitySettlesWithoutThrash),
         ("cache-bytes", byteBudgetAndPressureTrimBoundMemory),
         ("cache-order", cacheKeepsMostRecentlyReadKeys),
+        ("cache-filenames", cacheFileNamesStayCompatible),
         ("cache-rewrite", identicalPNGsSurviveReloadAndEviction),
         ("cache-downsample", downsamplingCapsRegularAndPreservesCustomIcons),
         ("prune-disk", pruneDiskRemovesStaleUnreferencedIconsAndKeepsReferenced),
@@ -439,6 +440,24 @@ enum SiteIconLoaderTests {
         expect(Set(cache.images.keys) == ["e", "f", "g"], "all aliases survive a batch eviction")
         cache.trimForMemoryPressure(keep: 0)
         expect(cache.cachedCount == 0 && cache.cachedBytes == 0, "pressure releases the last icon too")
+
+        let large = FaviconCache(capacity: 8, maxBytes: 8 * 16 * 16 * 4)
+        large.store(image, forKeys: ["a", "b", "c", "d", "e", "f", "g", "h"], persist: false)
+        _ = large.storedImage("b")
+        large.store(image, forKeys: ["site", "site:8080", "site:8080/app", "site:8080/app#tab-1"], persist: false)
+        expect(Set(large.images.keys) == ["b", "f", "g", "h", "site", "site:8080", "site:8080/app", "site:8080/app#tab-1"],
+               "a four-key report evicts only the least recently used entries")
+        large.store(NSImage(data: png(blue, side: 48)!)!, forKey: "big", persist: false)
+        expect(Set(large.images.keys) == ["big"] && large.cachedBytes == 48 * 48 * 4,
+               "byte pressure can still evict more than a key chain, keeping the newest oversized icon")
+    }
+
+    @MainActor private static func cacheFileNamesStayCompatible() {
+        let ascii = String(decoding: (UInt8(0)..<128).filter { $0 != UInt8(ascii: "\r") }, as: UTF8.self)
+        for key in [ascii, "docs.example:8080/app#tab-ABC-789", "example/栏目#1", "e\u{301}👩‍💻", "a\r\nb"] {
+            let old = key.map { $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" ? String($0) : "_" }.joined() + ".png"
+            expect(FaviconCache.fileName(key).utf8.elementsEqual(old.utf8), "existing files keep the same name byte for byte")
+        }
     }
 
     @MainActor private static func downsamplingCapsRegularAndPreservesCustomIcons() async {

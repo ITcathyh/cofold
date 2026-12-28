@@ -4057,6 +4057,11 @@ enum StoreTests {
         let store = AppComposition(clock: ManualScheduler()).store
         expect(store.quickActions.destinations.isEmpty, "no presets")
         expect(store.saveQuickAction(alias: "doc", url: "https://docs.new") == nil, "add an alias")
+        let urls = AppPaths.file("quick-actions.json")
+        let original = FileStamp(urls)
+        expect(store.saveQuickAction(alias: "script", action: .javaScript("return currentURL;")) == nil, "add a script")
+        expect(original != nil && FileStamp(urls) == original, "editing scripts keeps the URL file and its backup")
+        store.removeQuickAction("script")
         store.saveAll()
         let reloaded = AppComposition(clock: ManualScheduler()).store
         expect(reloaded.quickActions.url(for: "doc") == "https://docs.new", "quit saves a pending edit")
@@ -13643,6 +13648,12 @@ enum StoreTests {
         expect(store.saveNow(["b"]) && store.load(or: { [] }) == ["b"], "a file someone else changed is written again")
         try? FileManager.default.removeItem(at: store.url)
         expect(store.saveNow(["b"]) && store.load(or: { [] }) == ["b"], "so is one that is gone")
+
+        let failed = JSONStore<[Double]>("failed-\(UUID().uuidString).json")
+        defer { failed.remove(); waitForPersistenceWrites() }
+        expect(failed.saveNow([1]) && !failed.saveNow([.nan]), "encoding the next snapshot fails")
+        expect(persistenceQueue.sync { failed.written == nil } && failed.load(or: { [] }) == [1],
+               "the failed snapshot cannot reuse the old stamp, but the previous file survives")
     }
 
     @MainActor
@@ -14091,6 +14102,28 @@ enum StoreTests {
         let restored = AppComposition(clock: ManualScheduler()).store
         expect(restored.history[url]?.title == "New page" && restored.archive.first?.item.tab?.url == url,
                "the edited history and archive both survive a relaunch")
+
+        restored.recordVisit(url: url, title: "Before resign", profile: nil)
+        restored.flushSavesAsync()
+        waitForPersistenceWrites()
+        encodes = 0
+        restored.saveAll()
+        expect(encodes == 4, "quitting after the background save skips re-encoding unchanged history (\(encodes) encodes)")
+        let file = JSONStore<[HistoryEntry]>("history.json")
+        expect(file.load(or: { [] }).first?.visitCount == 2, "the visit was saved on resign")
+
+        restored.recordVisit(url: url, title: "Before flush", profile: nil)
+        restored.flushSavesAsync()
+        restored.retitleVisit(url: url, title: "Changed after flush")
+        restored.saveAll()
+        let latest = file.load(or: { [] }).first
+        expect(latest?.visitCount == 3 && latest?.title == "Changed after flush", "quitting saves edits made after the snapshot")
+
+        restored.recordVisit(url: url, title: "Last", profile: nil)
+        restored.flushSaves()
+        expect(file.saveNow([]), "replace the file after the snapshot")
+        restored.saveAll()
+        expect(file.load(or: { [] }).first?.visitCount == 4, "quitting repairs a replaced background save")
     }
 
     private static func compactURLsRoundTripWithLegacyBackups() {

@@ -30,6 +30,7 @@ public enum CommandBarScore {
         let titleAscii: Bool
         let urlAscii: Bool
         let hostAscii: Bool
+        let byteMask: UInt32
         let nonAscii: NonAscii?
 
         public var words: [Substring] {
@@ -58,12 +59,13 @@ public enum CommandBarScore {
             self.host = host
             // Printable ASCII only: "\r\n" is one Character to String, two bytes here.
             // A trailing ellipsis from humanURL truncation is already NFC and never combines with ASCII.
-            let titleAscii = Self.isPrintableASCII(title)
-            let urlAscii = Self.isSimpleASCIIURL(url)
-            let hostAscii = Self.isPrintableASCII(host)
-            self.titleAscii = titleAscii
-            self.urlAscii = urlAscii
-            self.hostAscii = hostAscii
+            let titleMask = Self.asciiMask(title)
+            let urlMask = Self.asciiMask(url, allowEllipsis: true)
+            let hostMask = Self.asciiMask(host)
+            titleAscii = titleMask != nil
+            urlAscii = urlMask != nil
+            hostAscii = hostMask != nil
+            byteMask = (titleMask ?? .max) | (urlMask ?? .max) | (hostMask ?? .max)
             if titleAscii && urlAscii && hostAscii {
                 self.nonAscii = nil
             } else {
@@ -109,34 +111,22 @@ public enum CommandBarScore {
 
         static func printable(_ b: UInt8) -> Bool { b >= 0x20 && b < 0x80 }
 
-        static func isPrintableASCII(_ s: String) -> Bool {
-            if let ok = s.utf8.withContiguousStorageIfAvailable({ buf in
-                for i in 0..<buf.count {
-                    let b = buf[i]
-                    if b < 0x20 || b >= 0x80 { return false }
-                }
-                return true
-            }) {
-                return ok
-            }
-            return s.utf8.allSatisfy(printable)
-        }
-
-        static func isSimpleASCIIURL(_ s: String) -> Bool {
-            if let ok = s.utf8.withContiguousStorageIfAvailable({ buf in
+        // The low five bits of each byte select one of 32 bits. Collisions only mean we score
+        // more rows. A non-ASCII field permits every bit, as normalization may change its bytes.
+        static func asciiMask(_ s: String, allowEllipsis: Bool = false) -> UInt32? {
+            CommandBarScore.withUTF8(s) { buf in
                 var end = buf.count
-                if end >= 3 && buf[end - 3] == 0xE2 && buf[end - 2] == 0x80 && buf[end - 1] == 0xA6 {
+                if allowEllipsis && end >= 3 && buf[end - 3] == 0xE2 && buf[end - 2] == 0x80 && buf[end - 1] == 0xA6 {
                     end -= 3
                 }
+                var mask: UInt32 = 0
                 for i in 0..<end {
                     let b = buf[i]
-                    if b < 0x20 || b >= 0x80 { return false }
+                    guard printable(b) else { return nil }
+                    mask |= 1 &<< b
                 }
-                return true
-            }) {
-                return ok
+                return mask
             }
-            return s.utf8.allSatisfy(printable)
         }
     }
 
@@ -147,6 +137,7 @@ public enum CommandBarScore {
         public let text: String
         let ascii: Bool
         let allWordBytes: Bool
+        let byteMask: UInt32
         let requiresUnicode: Bool
         /// NFC, as a key's bytes are.
         let bytes: [UInt8]
@@ -165,6 +156,7 @@ public enum CommandBarScore {
             let bytes = { (s: String) in Array((ascii ? s : s.precomposedStringWithCanonicalMapping).utf8) }
             let qb = bytes(text)
             self.bytes = qb
+            byteMask = ascii ? qb.reduce(0) { $1 == 0x20 ? $0 : $0 | (1 &<< $1) } : 0
             // A simple key can still have a trailing ellipsis on its URL. Check normalized bytes:
             // a Greek question mark, for example, normalizes to an ASCII semicolon.
             requiresUnicode = !ascii && !qb.allSatisfy(Key.printable) && !text.contains("…")
@@ -203,7 +195,11 @@ public enum CommandBarScore {
     /// They can stop at the first missing word. Single-word fuzzy scores still seed prefix narrowing.
     public static func score(_ query: Query, _ key: Key, requireAllWords: Bool) -> Double {
         guard query.matches else { return 0 }
-        if query.ascii { return asciiQueryScore(query, key, requireAllWords: requireAllWords) }
+        if query.ascii {
+            // Even a scattered match needs each byte. Tabs may match just one of several words.
+            if requireAllWords || query.tokens.count <= 1, key.byteMask & query.byteMask != query.byteMask { return 0 }
+            return asciiQueryScore(query, key, requireAllWords: requireAllWords)
+        }
         if key.nonAscii == nil && query.requiresUnicode && (requireAllWords || query.tokens.count <= 1) { return 0 }
         return unicodeScore(query, key, requireAllWords: requireAllWords)
     }

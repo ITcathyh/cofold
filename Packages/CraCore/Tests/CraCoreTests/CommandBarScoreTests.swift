@@ -77,6 +77,17 @@ struct CommandBarScoreTests {
         }
     }
 
+    @Test func byteFilterKeepsScatteredLettersAndSplitWords() {
+        let row = key("a-b-c", "docs.example/path…", "www.docs.example")
+        for text in ["abc", "www", "a-b path", "a-b missing", "a-b  path", "…", "abz", "!!", "q"] {
+            let query = CommandBarScore.Query(text)
+            let score = CommandBarScore.stringScore(text, row)
+            #expect(CommandBarScore.score(query, row) == score)
+            let full = query.tokens.count > 1 && score < 30 ? 0 : score
+            #expect(CommandBarScore.score(query, row, requireAllWords: true) == full)
+        }
+    }
+
     @Test func knownScores() {
         let k = key("React Hooks Guide - GitHub", "github.com/facebook/react", "www.github.com")
         #expect(CommandBarScore.score("react", k) == 100)

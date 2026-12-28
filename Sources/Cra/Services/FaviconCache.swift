@@ -266,10 +266,15 @@ extension FaviconCache {
     private func evict(to limit: Int, maxBytes byteLimit: Int) {
         var overBudget: Bool { cached.count > limit || (cachedBytes > byteLimit && cached.count > 1) }
         guard overBudget else { return }
-        // At capacity a disk read usually displaces one icon. Sort only for a bulk trim.
-        if cached.count - 1 <= limit, let oldest = accessOrder.min(by: { $0.value < $1.value }) {
-            removeCached(oldest.key)
-            guard overBudget else { return }
+        // A disk read displaces one entry, an engine report usually up to four (host, port, section, tab).
+        // A few scans cost less than sorting the whole cache. Sort once for larger trims.
+        let scans = max(1, cached.count - limit)
+        if scans <= 4 {
+            for _ in 0..<scans {
+                guard let oldest = accessOrder.min(by: { $0.value < $1.value }) else { return }
+                removeCached(oldest.key)
+                guard overBudget else { return }
+            }
         }
         for (key, _) in accessOrder.sorted(by: { $0.value < $1.value }) {
             guard overBudget else { break }
@@ -566,6 +571,17 @@ extension FaviconCache {
     }
 
     nonisolated static func fileName(_ key: String) -> String {
+        // Most keys are ASCII. Keep Character boundaries for Unicode and CRLF so existing files still match.
+        if key.utf8.allSatisfy({ $0 < 128 && $0 != UInt8(ascii: "\r") }) {
+            let safe = key.utf8.map { byte -> UInt8 in
+                switch byte {
+                case UInt8(ascii: "a")...UInt8(ascii: "z"), UInt8(ascii: "A")...UInt8(ascii: "Z"),
+                     UInt8(ascii: "0")...UInt8(ascii: "9"), UInt8(ascii: "."), UInt8(ascii: "-"): return byte
+                default: return UInt8(ascii: "_")
+                }
+            }
+            return String(decoding: safe, as: UTF8.self) + ".png"
+        }
         let safe = key.map { $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" ? String($0) : "_" }.joined()
         return safe + ".png"
     }

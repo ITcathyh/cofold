@@ -77,6 +77,7 @@ final class MCPClientChannel {
     private var readSource: DispatchSourceRead?
     /// At EOF for good, or while the client is behind on reading its replies (MCPWriteBacklog).
     private var readSuspended = false
+    private var readScheduled = false
     private var writeSource: DispatchSourceWrite?
     private var activeSources = 0
     private var lines = MCPLines()
@@ -129,7 +130,7 @@ final class MCPClientChannel {
 
     /// When the agent last had an answer, or connected; nil while a request or an answer is on its way.
     var quietSince: Date? {
-        !eofReached && inFlight == 0 && writeQueue.isEmpty && pieces.isEmpty ? lastActivity : nil
+        !eofReached && !readScheduled && inFlight == 0 && writeQueue.isEmpty && pieces.isEmpty ? lastActivity : nil
     }
 
     /// Asks the bridge to let go rather than cutting off a call still on its way (#459). One that stays connected, an
@@ -223,7 +224,20 @@ final class MCPClientChannel {
         source.cancel()
     }
 
+    /// The socket source cannot see messages already in pieces. Share one continuation with backlog recovery.
+    private func scheduleRead() {
+        guard !readScheduled else { return }
+        readScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.readScheduled = false
+            self.handleReadable()
+        }
+    }
+
     private func handleReadable() {
+        guard !readScheduled, !readSuspended else { return }
+        var handled = 0
         while !eofReached {
             // Checked before each message, not only each read: one read can hold hundreds.
             if backlog.shouldPause {
@@ -234,7 +248,13 @@ final class MCPClientChannel {
                 suspendReading()
                 return
             }
+            // Give other main-queue work a turn even if the peer keeps the socket readable.
+            if handled == 256 {
+                scheduleRead()
+                return
+            }
             if let piece = pieces.popFirst() {
+                handled += 1
                 // An emptied slice still holds the messages taken from it.
                 if pieces.isEmpty { pieces = [] }
                 handle(piece)
@@ -248,7 +268,7 @@ final class MCPClientChannel {
                 }
             }
             if n > 0 {
-                pieces = lines.feed(Data(readBuffer.prefix(n)))[...]
+                pieces = lines.feed(readBuffer.prefix(n))[...]
                 continue
             }
             if n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) { break }
@@ -287,9 +307,7 @@ final class MCPClientChannel {
         guard readSuspended, !eofReached, backlog.mayResume, let source = readSource else { return }
         readSuspended = false
         source.resume()
-        // The source fires only for bytes still in the socket. On a later turn, because this can run inside the
-        // completion of another request.
-        if !pieces.isEmpty { DispatchQueue.main.async { [weak self] in self?.handleReadable() } }
+        if !pieces.isEmpty { scheduleRead() }
     }
 
     private func markEOF() {

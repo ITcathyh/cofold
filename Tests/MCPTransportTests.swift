@@ -120,6 +120,8 @@ enum MCPTransportTests {
         readStdinChecks()
         try serverVersionChecks()
         try MainActor.assumeIsolated {
+            channelYieldsDuringBurstTests()
+            channelRetainsRequestsAcrossReadsTests()
             channelIdleConnectionTests()
             channelBlockedWritesWaitForReadinessTests()
             channelRechecksBeforePausingTests()
@@ -532,6 +534,53 @@ enum MCPTransportTests {
 
     private static func jsonOK(id: Any, value: Any) -> Data {
         try! JSONSerialization.data(withJSONObject: MCPProtocol.result(id: id, value: value), options: [.sortedKeys])
+    }
+
+    /// One read holds the whole burst. No further write can wake the channel for the rest of it.
+    @MainActor
+    static func channelYieldsDuringBurstTests() {
+        let harness = SocketHarness()
+        let ids = Array(0..<1024)
+        let burst = Data(ids.map { "\($0)\n" }.joined().utf8)
+        precondition(writeSome(burst, from: 0, to: harness.clientFD) == burst.count)
+        harness.closeWrite()
+
+        var received: [Int] = [], atMarker = 0, ends = 0, disconnects = 0
+        let channel = MCPClientChannel(fd: harness.serverFD) { channel, _, parsed in
+            received.append(parsed as! Int)
+            if received.count == 1 {
+                DispatchQueue.main.async {
+                    atMarker = received.count
+                    precondition(channel.quietSince == nil)
+                }
+            }
+            channel.completeRequest(nil)
+        } onEOF: {
+            precondition(received == ids)
+            ends += 1
+        } onDisconnected: { disconnects += 1 }
+        channel.start()
+        harness.pump { disconnects > 0 && atMarker > 0 }
+        precondition(atMarker < ids.count, "the main queue should get a turn before the burst ends")
+        precondition(received == ids && ends == 1 && disconnects == 1)
+    }
+
+    @MainActor
+    static func channelRetainsRequestsAcrossReadsTests() {
+        let harness = SocketHarness()
+        var requests: [Data] = []
+        var disconnected = false
+        let channel = MCPClientChannel(fd: harness.serverFD) { channel, line, _ in
+            requests.append(line)
+            channel.completeRequest(nil)
+        } onDisconnected: { disconnected = true }
+        channel.start()
+
+        let batch = pings(0..<3, padding: 20_000) + pings(3..<5)
+        precondition(flood(batch, to: harness.clientFD) == batch.count)
+        harness.closeWrite()
+        harness.pump { disconnected }
+        precondition(requests == batch.split(separator: 10).map { Data($0) })
     }
 
     @MainActor

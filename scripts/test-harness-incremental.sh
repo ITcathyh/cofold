@@ -28,12 +28,17 @@ echo 'public func perf() -> Int { 3 }' > "$C/Perf/Perf.swift"
 echo 'public func design() -> Int { 4 }' > "$C/Design/Design.swift"
 echo 'public func mobile() -> Int { 4 }' > "$C/Mobile/Mobile.swift"
 cracore() {
-  ( CRA_TEST_SWIFTC_FLAGS=-driver-show-incremental; source "$R/scripts/harness-cracore.sh" ) > "$T/cracore.log" 2>&1 ||
+  ( CRA_CRACORE_BUILD_JOBS=1; CRA_TEST_SWIFTC_FLAGS="-driver-show-incremental -parseable-output"; source "$R/scripts/harness-cracore.sh" ) > "$T/cracore.log" 2>&1 ||
     fail "harness-cracore.sh failed: $(cat "$T/cracore.log")"
+}
+# On one core a cold build should give a single frontend several primary files.
+batched() {
+  tr -d '\n' < "$1" | grep -E '"command_arguments"[[:space:]]*:[[:space:]]*\[[^]]*"-primary-file"[^]]*"-primary-file"' >/dev/null
 }
 compiled() { grep -q "Queuing (initial):  {compile: $1.o <= $1.swift}" "$T/cracore.log"; }
 skipped() { grep -q "Skipping input:  {compile: $1.o <= $1.swift}" "$T/cracore.log"; }
 cracore
+batched "$T/cracore.log" || fail "CraCore compiled each file separately"
 echo 'public func one() -> Int { 10 }' > "$C/One.swift"
 cracore
 compiled One || fail "the changed file wasn't compiled again: $(grep remark "$T/cracore.log")"
@@ -69,6 +74,7 @@ mkdir "$inc.lock"; echo $$ > "$inc.lock/pid"
 echo 'public func one() -> Int { 11 }' > "$C/One.swift"
 CRA_CRACORE_WAIT=1 cracore
 ! grep -q "Incremental compilation" "$T/cracore.log" || fail "a build used the incremental folder while another held it"
+! batched "$T/cracore.log" || fail "a build batched CraCore without an output map"
 [ "$(built)" != "$before" ] && [ -s "$R/build/harness-cracore/$(built)/libCraCore.dylib" ] || fail "the build beside made no library"
 rm -rf "$inc.lock"
 # Two harnesses that keep the library for coverage.py at once: each copies it under a name of its own and renames it, so
@@ -92,7 +98,7 @@ prog() {  # prog <folder> <a's value> [env...]: main.swift prints a(), b.swift i
   echo "func a() -> Int { $2 }" > "$1/a.swift"
   echo 'func b() -> Int { 0 }' > "$1/b.swift"
   echo 'print(a() + b())' > "$1/main.swift"
-  "$SHIM" swiftc -driver-show-incremental "$1/main.swift" "$1/a.swift" "$1/b.swift" -o "$1/p" > "$T/inc.log" 2>&1
+  "$SHIM" swiftc -j 1 -driver-show-incremental -parseable-output "$1/main.swift" "$1/a.swift" "$1/b.swift" -o "$1/p" > "$T/inc.log" 2>&1
 }
 queued() { grep -q "Queuing.*{compile: [^ ]*$1\.o <= $1\.swift}" "$T/inc.log"; }
 skipped_inc() { grep -q "Skipping input:.*{compile: [^ ]*$1\.o <= $1\.swift}" "$T/inc.log"; }
@@ -100,6 +106,7 @@ folders() { ls "$T/inc" 2>/dev/null | grep -vc '\.lock$' || true; }
 before="$(folders)"
 prog "$T/i1" 1
 [ "$(last)" = miss ] && [ "$("$T/i1/p")" = 1 ] || fail "the first incremental build didn't build ($(cat "$T/inc.log"))"
+batched "$T/inc.log" || fail "the harness compiled each file separately"
 grep -q "Incremental compilation" "$T/inc.log" || fail "a miss wasn't compiled incrementally: $(cat "$T/inc.log")"
 prog "$T/i2" 2
 [ "$(last)" = miss ] && [ "$("$T/i2/p")" = 2 ] || fail "the changed program printed $("$T/i2/p")"

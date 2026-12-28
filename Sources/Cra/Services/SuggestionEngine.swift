@@ -1055,10 +1055,12 @@ final class SuggestionEngine {
     private static let looseBelow = 50.0
 
     private static func hostCompletes(_ q: String, key: Searchable, firstCharacter: Bool) -> Bool {
-        let bare = key.host.hasPrefix("www.") ? key.host.dropFirst(4) : key.host[...]
-        if bare.hasPrefix(q) && bare != q { return true }
-        if !firstCharacter && key.host.hasPrefix(q) && key.host != q { return true }
-        return false
+        if key.host.hasPrefix("www.") {
+            let bare = key.host.dropFirst(4)
+            if bare.hasPrefix(q) && bare != q { return true }
+            if firstCharacter { return false }
+        }
+        return key.host.hasPrefix(q) && key.host != q
     }
 
     private func archiveSuggestions(_ q: String, query: CommandBarScore.Query, index: SearchIndex,
@@ -1066,6 +1068,7 @@ final class SuggestionEngine {
                                     learned: String?, capacity: Int) -> (items: [Suggestion], hits: [Int]) {
         let rows = index.archive.rows
         var top = CommandBarRanking.TopScored<(index: Int, score: Double, loose: Bool)>(capacity: capacity)
+        var cutoff = -Double.infinity
         var comparableCache: [String: String] = [:]
         var hits: [Int] = []
         let canComplete = !q.contains(" ") && (!Self.looksLikeURL(q) || !q.contains("/"))
@@ -1077,11 +1080,17 @@ final class SuggestionEngine {
             if recordHits { hits.append(n) }
             var score = text * 0.85
             if score < 30 { return }
+            score += recencyBoost(rows[n].0.archivedAt) * 0.5
+            if rows[n].0.url == learned { score += 150 }
+            // A host below the last listed score can still supply the inline completion.
+            let loose = text < Self.looseBelow
+            if canComplete, score >= 90, score > (bestCompletion?.score ?? 0),
+               Self.hostCompletes(q, key: rows[n].1, firstCharacter: firstChar) {
+                bestCompletion = (n, score, loose)
+            }
+            guard score > cutoff else { return }
             let entry = rows[n].0
             let key = rows[n].1
-            score += recencyBoost(entry.archivedAt) * 0.5
-            if entry.url == learned { score += 150 }
-            let loose = text < Self.looseBelow
             top.consider(score: score, key: {
                 guard !key.host.isEmpty else { return "arch:\(entry.id)" }
                 if let cached = comparableCache[entry.url] { return cached }
@@ -1089,11 +1098,7 @@ final class SuggestionEngine {
                 comparableCache[entry.url] = value
                 return value
             }) { (n, score, loose) }
-            if canComplete, score >= 90, Self.hostCompletes(q, key: key, firstCharacter: firstChar) {
-                if bestCompletion == nil || score > bestCompletion!.score {
-                    bestCompletion = (n, score, loose)
-                }
-            }
+            cutoff = top.minScore ?? -Double.infinity
         }
         if let candidateIndices {
             for n in candidateIndices { visit(n) }

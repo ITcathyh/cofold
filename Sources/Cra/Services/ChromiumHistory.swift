@@ -39,8 +39,17 @@ final class ChromiumHistory {
                 self.pending = nil
                 let pages = found.compactMap { ChromiumHistorySearch.Page(row: $0) }
                 let entries = ChromiumHistorySearch.entries(pages, known: known(), profile: profile)
-                let keys = SuggestionEngine.searchables(entries.map { ($0.title, $0.url) })
-                let rows = Array(zip(entries, keys)).map { Row(entry: $0.0, key: $0.1) }
+                // Successive letters often find the same pages in a different order. Reuse only the text
+                // key: the visit counts, dates and ranking still come from the current reply.
+                let previous = self.last.flatMap { $0.profile == p && !entries.isEmpty ? $0.rows : nil } ?? []
+                let indices = Dictionary(uniqueKeysWithValues: previous.indices.lazy.map { (previous[$0].entry.url, $0) })
+                let rows = entries.map { entry -> Row in
+                    if let i = indices[entry.url], previous[i].entry.url.utf8.elementsEqual(entry.url.utf8),
+                       previous[i].entry.title.utf8.elementsEqual(entry.title.utf8) {
+                        return (entry, previous[i].key)
+                    }
+                    return (entry, SuggestionEngine.searchable(title: entry.title, url: entry.url))
+                }
                 self.answers[key] = rows
                 self.last = (p, rows)
                 done()

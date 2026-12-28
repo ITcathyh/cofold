@@ -108,9 +108,12 @@ build() {
     source scripts/swift-sdk-args.sh
     cra_app_sdk_args || return 1
     source scripts/slim-app-module.sh; slim_app_module
-    swift build -c debug --disable-index-store --scratch-path "$SCRATCH" "${SWIFT_SDK_ARGS[@]}" || return 1
+    local args=(-c debug --disable-index-store --scratch-path "$SCRATCH" "${SWIFT_SDK_ARGS[@]}"
+                -Xswiftc -enable-incremental-file-hashing)
+    [ -n "${CRA_SWIFT_JOBS:-}" ] && args+=(-j "$CRA_SWIFT_JOBS")
+    swift build "${args[@]}" || return 1
     source scripts/swift-bin-path.sh
-    bin="$(swift_bin_path -c debug --disable-index-store --scratch-path "$SCRATCH" "${SWIFT_SDK_ARGS[@]}")" || return 1
+    bin="$(swift_bin_path "${args[@]}")" || return 1
   fi
   stop
   for _ in $(seq 20); do dev_app_running || break; sleep 0.1; done

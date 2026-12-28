@@ -309,8 +309,8 @@ def incremental(args, out):
         with open(os.path.join(folder, "map.json"), "w") as f:
             json.dump(outputs, f, indent=1)
         built = os.path.join(folder, "out", os.path.basename(out))
-        code = subprocess.run([XCRUN, "swiftc"] + final + ["-incremental", "-enable-incremental-file-hashing",
-                                                             "-output-file-map", os.path.join(folder, "map.json")]).returncode
+        code = subprocess.run([XCRUN, "swiftc", "-enable-batch-mode"] + final + [
+            "-incremental", "-enable-incremental-file-hashing", "-output-file-map", os.path.join(folder, "map.json")]).returncode
         if code == 0:
             clone(built, out)
         os.utime(folder)  # scripts/suites.py drops a folder no run has used for 14 days

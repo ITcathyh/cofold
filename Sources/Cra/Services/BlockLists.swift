@@ -707,14 +707,25 @@ extension BlockLists {
         return path.flatMap { try? String(contentsOfFile: $0, encoding: .utf8) }.map { ParsedBlocklist(text: $0).domains } ?? []
     }
 
+    /// Batch the NUL-terminated domains so a large list avoids two Data allocations per domain.
+    nonisolated static func domainsDigest(_ domains: [String]) -> SHA256.Digest {
+        var hasher = SHA256()
+        var bytes: [UInt8] = []
+        for domain in domains {
+            bytes.append(contentsOf: domain.utf8)
+            bytes.append(0)
+            if bytes.count >= 16 << 10 {
+                hasher.update(data: bytes)
+                bytes.removeAll(keepingCapacity: true)
+            }
+        }
+        hasher.update(data: bytes)
+        return hasher.finalize()
+    }
+
     /// Only called on the publication queue.
     nonisolated private static func setNativeDomains(_ domains: [String]) {
-        var hasher = SHA256()
-        for domain in domains {
-            hasher.update(data: Data(domain.utf8))
-            hasher.update(data: Data([0]))
-        }
-        let digest = hasher.finalize()
+        let digest = domainsDigest(domains)
         guard digest != lastDomainsDigest else { return }
         CraEngineRuntime.setBlockedDomains(domains)
         lastDomainsDigest = digest

@@ -19,6 +19,15 @@ struct MCPLinesTests {
         #expect(text(lines.feed(Data(":2}\n\n".utf8))) == ["{\"b\":2}", ""])
     }
 
+    @Test func reusingTheReadBufferKeepsCompleteAndPartialLinesIntact() {
+        var lines = MCPLines(limit: 24)
+        var buffer = Array("first complete message\nsecond partial message".utf8)
+        let first = lines.feed(buffer[...])
+        for i in buffer.indices { buffer[i] = 0 }
+        #expect(text(first) == ["first complete message"])
+        #expect(text(lines.feed(Data("!\n".utf8))) == ["second partial message!"])
+    }
+
     @Test func anOversizeLineIsSkippedAndTheNextOneReads() {
         var lines = MCPLines(limit: 100)
         let big = #"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"text":""# + String(repeating: "x", count: 300) + #""}}"#

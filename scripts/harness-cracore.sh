@@ -3,7 +3,7 @@
 # Builds CraCore once as a library, libCraCore.dylib and its module, with the harness's
 # CRA_TEST_SWIFTC_FLAGS (coverage, a sanitizer), and keeps it under build/harness-cracore/, keyed
 # on CraCore's sources, those flags, the compiler and SDK. The next harness, and the next run, link it
-# instead of compiling CraCore's 370 files again: that was most of every such harness's time. A change
+# instead of compiling all of CraCore again: that was most of every such harness's time. A change
 # to CraCore compiles only what it reaches (inc-<flags> keeps the objects), and the harnesses link the
 # library from live-<flags>, so one compiled before is used again while CraCore's module stays the same.
 #
@@ -65,7 +65,8 @@ EOF
       # Into the same paths every time: other arguments than the last build's compile everything again. A file is
       # changed when its bytes are, not its date: a checkout, a rebase or CI's restored cache touches them all.
       compiler=/usr/bin/xcrun out="$inc/out"
-      incremental=(-incremental -enable-incremental-file-hashing -output-file-map "$inc/map.json")
+      # Batch only with an output map. Without one Swift 6.3.3 can lose the temporary objects before linking.
+      incremental=(-incremental -enable-incremental-file-hashing -enable-batch-mode -output-file-map "$inc/map.json")
       mkdir -p "$out"
     fi
     # $flags unquoted on purpose: it is a list of swiftc flags, as on every harness's line.

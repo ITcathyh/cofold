@@ -101,4 +101,21 @@ echo "https://example.invalid/engine-2" > "$ENG/.cra-source"
 out="$(dev)" || fail "the build on a new engine failed: $out"
 grep -q '^Creating ' <<<"$out" || fail "a new engine wasn't copied"
 
+# Take the compile path too. SwiftPM records both requests and points at the same made-up binaries.
+cp scripts/slim-app-module.sh scripts/swift-bin-path.sh "$T/scripts/"
+for fetch in fetch-engine fetch-sparkle; do ln -s /usr/bin/true "$T/scripts/$fetch.sh"; done
+echo 'SWIFT_SDK_ARGS=(-Xswiftc -DTEST_SDK); cra_app_sdk_args() { :; }' > "$T/scripts/swift-sdk-args.sh"
+cat > "$T/bin/swift" <<'SH'
+#!/bin/bash
+echo "$*" >> asked
+echo "$PWD/bin"
+SH
+chmod +x "$T/bin/swift"
+out="$(PATH="$T/bin:$PATH" CRA_FULL_MODULE=1 CRA_DEV_BIN= CRA_ENGINE_FRAMEWORKS="$ENG" CRA_SWIFT_JOBS=2 "$T/scripts/dev.sh" --bundle 2>&1)" ||
+  fail "the SwiftPM build failed: $out"
+args="$(head -1 "$T/asked")"
+[[ " $args " == *" -j 2 "* && " $args " == *" -Xswiftc -enable-incremental-file-hashing "* ]] ||
+  fail "the debug build didn't honor the job limit and hash its inputs: $args"
+[ "$(tail -1 "$T/asked")" = "$args --show-bin-path" ] || fail "the bin path request used different arguments"
+
 echo "Dev app: CraDev on the engine with its own helpers (none of Cra's), kept when unchanged, its Dock tile plist refreshed, remade for a new engine"

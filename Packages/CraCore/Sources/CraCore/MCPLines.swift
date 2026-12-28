@@ -21,29 +21,32 @@ public struct MCPLines {
         self.limit = limit
     }
 
-    /// The messages `data` completes, in order.
-    public mutating func feed(_ data: Data) -> [Piece] {
+    /// The messages `data` completes, in order. The caller can immediately reuse its read buffer.
+    public mutating func feed(_ data: some ContiguousBytes) -> [Piece] {
+        data.withUnsafeBytes { split($0) }
+    }
+
+    private mutating func split(_ bytes: UnsafeRawBufferPointer) -> [Piece] {
+        guard let base = bytes.baseAddress else { return [] }
         var pieces: [Piece] = []
         // Only the new bytes can contain a newline. Re-scanning pending on each read
         // made a large reply quadratic, and copying the unread suffix did the same for a burst.
-        var start = data.startIndex
-        while start < data.endIndex {
-            let end = data[start...].withUnsafeBytes { (bytes: UnsafeRawBufferPointer) -> Int in
-                guard let base = bytes.baseAddress, let newline = memchr(base, 10, bytes.count) else { return data.endIndex }
-                return start + (UnsafeRawPointer(newline) - base)
-            }
-            let chunk = data[start..<end]
+        var start = 0
+        while start < bytes.count {
+            let newline = memchr(base + start, 10, bytes.count - start)
+            let end = newline.map { UnsafeRawPointer($0) - base } ?? bytes.count
+            let chunk = UnsafeRawBufferPointer(rebasing: bytes[start..<end])
             if let skipped = skipping {
                 skipping = (skipped.head, Self.tail(skipped.tail, chunk))
             } else if pending.count + chunk.count > limit {
                 var head = Data(pending.prefix(Self.kept))
-                head.append(chunk.prefix(Self.kept - head.count))
+                head.append(contentsOf: chunk.prefix(Self.kept - head.count))
                 skipping = (head, Self.tail(pending, chunk))
                 pending = Data()
             } else {
-                pending.append(chunk)
+                pending.append(contentsOf: chunk)
             }
-            guard end != data.endIndex else { break }
+            guard end != bytes.count else { break }
             if let skipped = skipping {
                 pieces.append(.oversize(head: skipped.head, tail: skipped.tail))
                 skipping = nil
@@ -51,15 +54,15 @@ public struct MCPLines {
                 pieces.append(.line(pending))
                 pending = Data()
             }
-            start = data.index(after: end)
+            start = end + 1
         }
         return pieces
     }
 
-    private static func tail(_ previous: Data, _ chunk: Data) -> Data {
+    private static func tail(_ previous: Data, _ chunk: UnsafeRawBufferPointer) -> Data {
         if chunk.count >= kept { return Data(chunk.suffix(kept)) }
         var bytes = Data(previous.suffix(kept - chunk.count))
-        bytes.append(chunk)
+        bytes.append(contentsOf: chunk)
         return bytes
     }
 }

@@ -1,5 +1,6 @@
 import CraCore
 import CraEngine
+import CryptoKit
 import Foundation
 import ObjectiveC.runtime
 import WebKit
@@ -463,8 +464,14 @@ enum WebKitContentBlockingTests {
         checkStaleKeepAndPartialCompile(keptURL: keptURL)
 
         checkBlockListDownloads()
+        let domains = (0..<3000).map { "ads\($0).example" } + ["例子.test"]
+        for list in [[], domains] {
+            let expected = Data(list.map { $0 + "\0" }.joined().utf8)
+            check(BlockLists.domainsDigest(list) == SHA256.hash(data: expected),
+                  "the native domain digest keeps all ordered, NUL-terminated UTF-8 bytes across batches")
+        }
         _ = data
-        print("WebKit content blocking and BlockLists: 20 checks passed")
+        print("WebKit content blocking and BlockLists: 21 checks passed")
     }
 
     private static func checkBlockListDownloads() {

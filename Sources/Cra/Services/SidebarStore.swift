@@ -58,6 +58,7 @@ final class SidebarStore {
     // Quit takes two snapshots. These two large files can keep their on-disk versions until the first edit.
     @ObservationIgnored private var archiveOnDisk = false
     @ObservationIgnored private var historyOnDisk: FileStamp?
+    @ObservationIgnored private var historySnapshotVersion: Int?
     /// What the archive's next save writes: the entries put in front of it, or the whole file (ArchiveRecent).
     @ObservationIgnored private var archiveGrowth = ArchiveGrowth()
     @ObservationIgnored private var lastSavedPrefs: WindowPrefs?
@@ -202,6 +203,8 @@ final class SidebarStore {
     private let settingsStore = JSONStore<AppSettings>("settings.json")
     private let historyFile = JSONStore<[HistoryEntry]>("history.json", prettyPrinted: false)
     private let rankingFile = JSONStore<RankingData>("commandbar.json", prettyPrinted: false)
+    private let quickActionsFile = JSONStore<[String: String]>("quick-actions.json")
+    private let quickActionScriptsFile = JSONStore<[String: String]>("quick-action-scripts.json")
 
     /// Every date the store stamps or compares (AppComposition passes the app's clock).
     @ObservationIgnored let clock: Scheduler
@@ -377,8 +380,8 @@ extension SidebarStore {
         let archiveStore = archiveFile
         let historyStore = historyFile
         let rankingStore = rankingFile
-        let quickActionsStore = Self.quickActionsFile
-        let quickActionScriptsStore = Self.quickActionScriptsFile
+        let quickActionsStore = quickActionsFile
+        let quickActionScriptsStore = quickActionScriptsFile
 
         pending.group.enter()
         loadQueue.async {
@@ -771,7 +774,12 @@ extension SidebarStore {
 
     private func scheduleHistorySave() {
         if let pending = secondaryLoad { pending.historyNeedsSave = true; return }
-        historyFile.saveWithin(Self.historySaveWindow) { [weak self] in self.map { Array($0.history.values) } }
+        historyFile.saveWithin(Self.historySaveWindow) { [weak self] in
+            guard let self else { return nil }
+            // Capture the version with the snapshot. More visits may join the first one before the timer fires.
+            historySnapshotVersion = historyVersion
+            return Array(history.values)
+        }
     }
 
     private func scheduleRankingSave() {
@@ -801,7 +809,10 @@ extension SidebarStore {
         archiveGrowth = ArchiveGrowth(added: 0)
         if !keepsSavedWindows { prefsStore.saveNow(cleanPrefs) }
         settingsStore.saveNow(settings)
-        historyOnDisk = historyFile.saveNow(unlessUnchangedSince: historyOnDisk) { [history] in Array(history.values) }
+        historyOnDisk = historyFile.saveNow(unlessUnchangedSince: historyOnDisk,
+                                            latestSnapshotIsCurrent: historySnapshotVersion == historyVersion) { [history] in
+            Array(history.values)
+        }
         rankingFile.saveNow(ranking)
     }
 
@@ -6098,10 +6109,6 @@ extension SidebarStore {
     /// How many tabs closed in incognito windows ⇧⌘T can still bring back.
     var closedIncognitoTabs: Int { closedIncognito.total }
 
-    /// Quick Actions stay outside settings sync. Separate string dictionaries keep URLs readable by older Cra versions.
-    static var quickActionsFile: JSONStore<[String: String]> { JSONStore("quick-actions.json") }
-    static var quickActionScriptsFile: JSONStore<[String: String]> { JSONStore("quick-action-scripts.json") }
-
     /// Saves an alias for `url`, in place of `replacing` when one is being edited; the message to show when it can't.
     func saveQuickAction(alias: String, url: String, replacing old: String? = nil) -> String? {
         saveQuickAction(alias: alias, action: .url(url), replacing: old)
@@ -6122,11 +6129,12 @@ extension SidebarStore {
         setQuickActions(actions)
     }
 
+    /// Quick Actions stay outside settings sync. Separate string dictionaries keep URLs readable by older Cra versions.
     private func setQuickActions(_ actions: QuickActions) {
         guard actions != quickActions else { return }
         quickActions = actions
-        _ = Self.quickActionsFile.saveNow(actions.destinations)
-        _ = Self.quickActionScriptsFile.saveNow(actions.scripts)
+        _ = quickActionsFile.saveNow(actions.destinations)
+        _ = quickActionScriptsFile.saveNow(actions.scripts)
     }
 }
 

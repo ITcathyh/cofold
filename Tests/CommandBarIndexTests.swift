@@ -23,6 +23,7 @@ enum CommandBarIndexTests {
         indexReusedAcrossOpensAndSliceInvalidation()
         prepareIndexCoalescesAndEvictDropsCache()
         cachedHistoryURLSetAndTopKNarrowing()
+        archivedCompletionBelowCutoff()
         multiWordPagesKeepTheirRank()
         localResultCacheAvoidsRescanOnAsyncCallbacks()
         deleteArchivedTabAndQuickActions()
@@ -30,6 +31,7 @@ enum CommandBarIndexTests {
         archivedOwnerSurvivesProfileChange()
         copyKeepsOriginalLogin()
         chromiumOnlyPicks()
+        chromiumHistoryEdits()
         searchEnginesCachedKeywordsDoesNotBlock()
         scopeHintReflectsSpaceTriggerSetting()
         crasOwnEnginesTakeTab()
@@ -253,6 +255,32 @@ enum CommandBarIndexTests {
         check(withChromium.items.filter { $0.url == "https://github.com/org/repo" }.count == 1,
               "known history.json URL is filtered via cached historyURLSet")
         engine.endSession()
+    }
+
+    @MainActor
+    private static func archivedCompletionBelowCutoff() {
+        let store = AppComposition(clock: ManualScheduler()).store
+        let bindings = KeyBindingRegistry()
+        defer { withExtendedLifetime(bindings) {} }
+        let engine = SuggestionEngine(store: store, bindings: bindings)
+        let first = "https://www.zebra-first.test/start"
+        let second = "https://zebra-second.test/start"
+        store.archiveLittleWindowPage(url: second, title: "Second", profile: nil)
+        store.archiveLittleWindowPage(url: first, title: "First", profile: nil)
+        // Both hosts tie below the title prefixes, even at the largest configured list size.
+        for i in 0..<100 {
+            store.archiveLittleWindowPage(url: "https://example.test/\(i)", title: "Zebra \(i)", profile: nil)
+        }
+        for q in ["z", "zeb", "zebra"] {
+            let result = engine.suggestions(for: q, mode: .newTab, currentTabID: nil)
+            check(result.inlineCompletion == "zebra-first.test" && result.items.first?.url == first
+                  && result.completionRowID == result.items.first?.id, "the first tied archive host completes \(q) below the cutoff")
+            check(result.items.dropFirst(2).first?.title == "Zebra 99", "the most recent title tie keeps its position")
+        }
+        let narrowed = engine.suggestions(for: "zebra-s", mode: .newTab, currentTabID: nil)
+        check(narrowed.items.first?.url == second, "the other host is still available to the next keystroke")
+        let www = engine.suggestions(for: "www.zeb", mode: .newTab, currentTabID: nil)
+        check(www.inlineCompletion == "www.zebra-first.test", "a typed www prefix completes the full host")
     }
 
     @MainActor
@@ -930,5 +958,30 @@ enum CommandBarIndexTests {
         let bindings = KeyBindingRegistry()
         let engine = SuggestionEngine(store: store, bindings: bindings)
         check(engine.suggestions(for: "zephyr", inTabsOf: space, currentTabID: nil).items.count == 15, "Search Tabs holds fifteen")
+    }
+}
+
+extension CommandBarIndexTests {
+    @MainActor
+    private static func chromiumHistoryEdits() {
+        let prior = CraEngineRuntime.stubHistoryRows
+        defer { CraEngineRuntime.stubHistoryRows = prior }
+        let history = ChromiumHistory()
+        let a = "https://a.example/", b = "https://b.example/"
+        CraEngineRuntime.stubHistoryRows = [["url": a, "title": "Café"], ["url": b, "title": "Swift"]]
+        history.fetch("sw", profile: nil, profilePath: nil, known: { [] }) {}
+        let changed = "Cafe\u{301}"
+        CraEngineRuntime.stubHistoryRows = [
+            ["url": b, "title": "Swift", "visitCount": 42, "lastVisit": 12345.0],
+            ["url": a, "title": changed],
+            ["url": a, "title": "Duplicate"],
+        ]
+        history.fetch("swi", profile: nil, profilePath: nil, known: { [] }) {}
+        let rows = history.rows(for: "swi", profile: nil)
+        check(rows.map(\.entry.url) == [b, a] && rows[0].entry.visitCount == 42
+              && rows[0].entry.lastVisit == Date(timeIntervalSince1970: 12345) && rows[0].key.host == "b.example",
+              "overlapping Chromium replies keep the new order, dates and counts")
+        check(rows[1].key.title.utf8.elementsEqual(changed.lowercased().utf8),
+              "a canonically equivalent title still uses the latest bytes")
     }
 }

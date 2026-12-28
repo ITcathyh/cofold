@@ -10,9 +10,10 @@ enum WebKitMediaPresentationsTests {
     nonisolated(unsafe) static var calls = 0
 
     @MainActor
-    static func main() {
+    static func main() async {
         blockOutlivesTheCall()
-        print("WebKit media presentations: 1 check passed")
+        await WebKitArtworkDownloadTests.run()
+        print("WebKit media presentations and artwork downloads passed")
     }
 
     // promise: crash-webkit-close-media-presentations
