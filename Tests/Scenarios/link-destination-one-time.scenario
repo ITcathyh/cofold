@@ -1,0 +1,101 @@
+# Link routing must show the selected identity before the first request. A one-time
+# selection leaves the next command and the saved rule alone. A cross-profile archive
+# restore can open a copy and leaves the original available.
+budget rss=1200 stalls50=40
+pace 0.5
+port 47638
+arg -AppleLanguages
+arg (en)
+seed settings.json {"hasSeenImportPrompt":true,"toolbarDefaultMigrated":true,"showToolbar":false,"searchSuggestions":false,"linkRoutes":[{"id":"E0000000-0000-0000-0000-000000000009","match":"contains","text":"n=identity-locked","destination":{"space":{"_0":"A0000000-0000-0000-0000-000000000003"}}},{"id":"E0000000-0000-0000-0000-000000000001","match":"contains","text":"n=identity","destination":{"space":{"_0":"A0000000-0000-0000-0000-000000000002"}}},{"id":"E0000000-0000-0000-0000-000000000002","match":"host","text":"127.0.0.1","destination":{"space":{"_0":"A0000000-0000-0000-0000-000000000001"}}}]}
+seed sidebar.json {"version":1,"spaceOrder":["A0000000-0000-0000-0000-000000000001","A0000000-0000-0000-0000-000000000002","A0000000-0000-0000-0000-000000000003"],"spaces":[{"id":"A0000000-0000-0000-0000-000000000001","title":"Home","emoji":"🏠","theme":{"colors":["#8389FF","#8389FF"],"intensity":0.5,"noise":0,"appearance":"light","accent":"#8389FF","solid":true,"key":["#8389FF"]},"favoritesContainerID":"C0000000-0000-0000-0000-000000000011","pinnedContainerID":"C0000000-0000-0000-0000-000000000012","todayContainerID":"C0000000-0000-0000-0000-000000000013","createdAt":"2026-11-06T08:00:00Z"},{"id":"A0000000-0000-0000-0000-000000000002","title":"Work","emoji":"💼","theme":{"colors":["#8389FF","#8389FF"],"intensity":0.5,"noise":0,"appearance":"light","accent":"#8389FF","solid":true,"key":["#8389FF"]},"favoritesContainerID":"C0000000-0000-0000-0000-000000000021","pinnedContainerID":"C0000000-0000-0000-0000-000000000022","todayContainerID":"C0000000-0000-0000-0000-000000000023","createdAt":"2026-11-06T08:00:00Z","profileID":"B0000000-0000-0000-0000-000000000002"},{"id":"A0000000-0000-0000-0000-000000000003","title":"Locked","emoji":"💼","theme":{"colors":["#8389FF","#8389FF"],"intensity":0.5,"noise":0,"appearance":"light","accent":"#8389FF","solid":true,"key":["#8389FF"]},"favoritesContainerID":"C0000000-0000-0000-0000-000000000031","pinnedContainerID":"C0000000-0000-0000-0000-000000000032","todayContainerID":"C0000000-0000-0000-0000-000000000033","createdAt":"2026-11-06T08:00:00Z","profileID":"B0000000-0000-0000-0000-000000000002","locked":true}],"items":[{"id":"C0000000-0000-0000-0000-000000000011","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"favorites":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000012","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"pinned":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000013","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"today":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000021","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"favorites":{"spaceID":"A0000000-0000-0000-0000-000000000002"}}}}},{"id":"C0000000-0000-0000-0000-000000000022","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"pinned":{"spaceID":"A0000000-0000-0000-0000-000000000002"}}}}},{"id":"C0000000-0000-0000-0000-000000000023","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"today":{"spaceID":"A0000000-0000-0000-0000-000000000002"}}}}},{"id":"C0000000-0000-0000-0000-000000000031","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"favorites":{"spaceID":"A0000000-0000-0000-0000-000000000003"}}}}},{"id":"C0000000-0000-0000-0000-000000000032","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"pinned":{"spaceID":"A0000000-0000-0000-0000-000000000003"}}}}},{"id":"C0000000-0000-0000-0000-000000000033","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"today":{"spaceID":"A0000000-0000-0000-0000-000000000003"}}}}}],"profiles":[{"id":"B0000000-0000-0000-0000-000000000002","name":"Work"}]}
+seed archive.json [{"archivedAt":"2026-12-27T08:00:00Z","reason":"auto","sourceSpaceID":"A0000000-0000-0000-0000-000000000001","sourceProfile":"default","wasPinned":false,"item":{"id":"E0000000-0000-0000-0000-000000000003","children":[],"isUnread":false,"createdAt":"2026-12-27T08:00:00Z","data":{"tab":{"_0":{"url":"http://127.0.0.1:47638/page.html?n=identity-archive","savedURL":"http://127.0.0.1:47638/page.html?n=identity-archive","savedTitle":"Identity Archive"}}}}},{"archivedAt":"2026-12-27T08:00:00Z","reason":"auto","sourceSpaceID":"A0000000-0000-0000-0000-000000000001","sourceProfile":"default","wasPinned":false,"item":{"id":"E0000000-0000-0000-0000-000000000004","children":[],"isUnread":false,"createdAt":"2026-12-27T08:00:00Z","data":{"tab":{"_0":{"url":"http://127.0.0.1:47638/page.html?n=edit-guard","savedURL":"http://127.0.0.1:47638/page.html?n=edit-guard","savedTitle":"Protected edit archive","containerID":"C0A7A1E5-0000-4000-8000-000000000001"}}}}},{"archivedAt":"2026-12-27T08:00:00Z","reason":"auto","sourceSpaceID":"A0000000-0000-0000-0000-000000000001","sourceProfile":"B0000000-0000-0000-0000-000000000002","wasPinned":false,"item":{"id":"F220BC1A-BDAB-43D8-BD20-2FAEADD96103","children":[],"isUnread":false,"createdAt":"2026-12-27T08:00:00Z","data":{"tab":{"_0":{"url":"http://127.0.0.1:47638/page.html?n=private-record","savedURL":"http://127.0.0.1:47638/page.html?n=private-record","savedTitle":"Private work archive"}}}}}]
+
+cra://open?url=${PAGE}?n=home
+expect-log GET /page.html.n=home HTTP
+
+# The command indicates Work before it opens. Choosing Home changes only this request.
+cra://commandbar?query=${PAGE}?n=identity-typed
+until-log cra://debug?commandBarRoute=typed command bar route typed: Open in Work · Work$
+reject-log GET /page.html.n=identity-typed HTTP
+cra://debug?commandBarRoute=typed&override=1
+until-log cra://debug?linkDestination=typed link destination typed: Work · Work \| Home · Default$
+cra://debug?linkDestination=typed&choose=1
+until-log cra://debug?selectedTab=override selected tab override: \S+n=identity-typed$
+until-log cra://debug?currentSpace=override current space override: Home profile=Default$
+
+# An external link conflicts with the broader home rule. Cancelling does not send a request.
+cra://debug?externalURL=${PAGE}?n=identity-external
+until-log cra://debug?linkDestination=external link destination external: Work · Work \| Home · Default$
+reject-log GET /page.html.n=identity-external HTTP
+cra://debug?linkDestination=external&cancel=1
+until-log cra://debug?linkDestination=cancelled link destination cancelled: closed$
+reject-log GET /page.html.n=identity-external HTTP
+
+# Modified Returns need a choice before opening in another space or with another identity.
+cra://commandbar?query=${PAGE}?n=identity-background
+until-log cra://debug?commandBarRoute=background command bar route background: Open in Work · Work$
+cra://debug?commandBarReturn=background&placement=background
+until-log cra://debug?linkDestination=background link destination background: Choose a destination \| Work · Work \| Home · Default$
+reject-log GET /page.html.n=identity-background HTTP
+cra://debug?linkDestination=background&choose=1
+expect-log GET /page.html.n=identity-background HTTP
+until-log cra://debug?itemParent=n=identity-background Cra: item parent n=identity-background: Work$
+until-log cra://debug?currentSpace=background current space background: Home profile=Default$
+
+cra://commandbar?query=${PAGE}?n=identity-locked
+until-log cra://debug?commandBarRoute=locked command bar route locked: Locked · Work — Space is locked$
+cra://debug?commandBarReturn=locked&placement=split
+until-log cra://debug?linkDestination=locked link destination locked: Choose a destination \| Home · Default \| Work · Work$
+reject-log GET /page.html.n=identity-locked HTTP
+cra://debug?linkDestination=locked&cancel=1
+until-log cra://debug?linkDestination=lockCancelled link destination lockCancelled: closed$
+
+cra://debug?selectTab=n=home
+until-log cra://debug?selectedTab=beforeEdit selected tab beforeEdit: \S+n=home$
+
+# The saved profile wins even after the source space changed profiles.
+cra://commandbar?mode=edit&query=archive
+until-log cra://debug?commandBarRows=profileScope Cra command bar rows profileScope: open=1 mode=editURL .*archived:\S+n=edit-guard
+reject-log command bar rows profileScope: .*n=private-record
+cra://dismiss
+
+# The address editor keeps the archived row's identity even though it looks like an ordinary link.
+cra://commandbar?mode=edit&query=protected%20edit%20archive
+until-log cra://debug?commandBarRows=edit Cra command bar rows edit: open=1 mode=editURL .*archived:\S+n=edit-guard
+cra://debug?commandBarPick=n=edit-guard
+until-log cra://debug?linkDestination=edit link destination edit: Choose a destination \| Return to Home · Default · Personal \| Work · Work$
+reject-log GET /page.html.n=edit-guard HTTP
+cra://debug?linkDestination=edit&cancel=1
+until-log cra://debug?selectedTab=edit selected tab edit: \S+n=home$
+cra://commandbar?mode=edit&query=protected%20edit%20archive
+until-log cra://debug?commandBarRows=editAgain Cra command bar rows editAgain: open=1 mode=editURL .*archived:\S+n=edit-guard
+cra://debug?commandBarPick=n=edit-guard
+until-log cra://debug?linkDestination=editAgain link destination editAgain: Choose a destination \| Return to Home · Default · Personal \| Work · Work$
+cra://debug?linkDestination=editAgain&choose=2
+until-log cra://debug?itemParent=n=edit-guard Cra: item parent n=edit-guard: Work$
+cra://debug?libraryArchive=editKept
+expect-log library archive editKept: .*n=edit-guard
+cra://debug?selectTab=n=home
+
+# An ordinary Return still uses the saved rule.
+cra://commandbar?query=${PAGE}?n=identity-next
+until-log cra://debug?commandBarRoute=next command bar route next: Open in Work · Work$
+cra://debug?commandBarReturn=next
+until-log cra://debug?currentSpace=next current space next: Work profile=Work$
+expect-log GET /page.html.n=identity-next HTTP
+cra://debug?selectTab=n=home
+
+# Restore through the Library. The archive is retained when Work opens a copy.
+cra://action/showArchive
+until-log cra://debug?libraryShown=visible library shown visible: archive$
+cra://debug?libraryRestore=n=identity-archive
+until-log cra://debug?linkDestination=archive link destination archive: Choose a destination \| Work · Work \| Return to Home · Default$
+reject-log GET /page.html.n=identity-archive HTTP
+cra://debug?linkDestination=archive&choose=1
+until-log cra://debug?toastShown=copy toast shown copy: yes 'Copy added to Work\. Click to view\.'$
+cra://debug?libraryArchive=kept
+expect-log library archive kept: .*n=identity-archive
+cra://debug?clickToast=1
+until-log cra://debug?currentSpace=copy current space copy: Work profile=Work$
+expect-log GET /page.html.n=identity-archive HTTP
+reject-log fault:

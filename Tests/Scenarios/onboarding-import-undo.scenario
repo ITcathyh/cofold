@@ -1,0 +1,13 @@
+# Review and apply the Arc fixture through the import window. Undo removes
+# its newly created, unchanged sidebar items and leaves the startup space.
+fresh
+budget rss=600 stalls50=12
+wait 3
+until-log cra://debug?importPreview=pick import preview pick: step=source favorites=2
+cra://debug?importPreview=show
+wait 1
+cra://debug?importPreview=apply
+until-log cra://debug?importPreview=outcome import preview outcome: newSpaces=2 added=13 existing=0 kept=-1
+cra://debug?importPreview=undo
+expect-log import preview undo: newSpaces=2 added=13 existing=0 kept=0
+reject-log fault:

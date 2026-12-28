@@ -1,0 +1,25 @@
+name: Feature request
+description: Suggest an improvement for Cofold.
+labels: [enhancement]
+body:
+  - type: dropdown
+    id: app
+    attributes:
+      label: Which app
+      options:
+        - Mac
+        - iPhone
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What you'd like
+      description: What it should do, and what you'd use it for.
+    validations:
+      required: true
+  - type: textarea
+    id: arc
+    attributes:
+      label: Examples or screenshots
+      description: If another browser does this well, describe how it works there.

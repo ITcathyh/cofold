@@ -1,0 +1,64 @@
+# Click through six supplier links and keep only the second and fifth. The source stays on screen with the
+# keys throughout, the right pane has Back/Forward history, and an interacted-with preview is protected.
+seed settings.json {"hasSeenImportPrompt":true,"toolbarDefaultMigrated":true,"autoArchiveEnabled":false}
+pace 0.3
+cra://debug?windowSize=1200x800
+cra://open?url=${PAGE}?n=comparison-source
+expect-log GET /page.html\?n=comparison-source HTTP/1.1
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"document.body.innerHTML=Array.from({length:6},(_,i)=>'<a style=\"position:absolute;left:20px;top:'+(32+i*36)+'px;width:150px;height:30px\" href=\"?n=comparison-'+(i+1)+'\">Supplier '+(i+1)+'</a>').join('')"}
+cra://action/compareSplitLinks
+cra://debug?comparison=click&x=35&y=44
+expect-log GET /page.html\?n=comparison-1 HTTP/1.1
+wait 1
+cra://debug?comparison=first
+expect-log comparison first: source=n=comparison-source preview=n=comparison-1 focus=n=comparison-source group=- tabs=n=comparison-source$
+cra://debug?comparison=click&x=35&y=80
+expect-log GET /page.html\?n=comparison-2 HTTP/1.1
+wait 1
+cra://debug?comparison=history
+expect-log comparison history: back=1 forward=0$
+cra://debug?comparison=keep
+cra://debug?comparison=kept-two
+expect-log comparison kept-two: source=n=comparison-source preview=- focus=n=comparison-2 group=n=comparison-source,n=comparison-2 tabs=n=comparison-2,n=comparison-source$
+cra://debug?comparison=click&x=35&y=116
+expect-log GET /page.html\?n=comparison-3 HTTP/1.1
+wait 1
+cra://debug?comparison=click&x=35&y=152
+expect-log GET /page.html\?n=comparison-4 HTTP/1.1
+wait 1
+cra://debug?comparison=click&x=35&y=188
+expect-log GET /page.html\?n=comparison-5 HTTP/1.1
+wait 1
+cra://debug?comparison=keep
+cra://debug?comparison=click&x=35&y=224
+expect-log GET /page.html\?n=comparison-6 HTTP/1.1
+wait 1
+cra://debug?comparison=focusDetail
+cra://debug?cdp=Runtime.evaluate&params={"expression":"document.body.innerHTML='<input style=\"position:absolute;top:20px;left:20px\" id=draft>';void 0"}
+cra://debug?cdp=Input.dispatchMouseEvent&params={"type":"mousePressed","button":"left","clickCount":1,"x":35,"y":30}
+cra://debug?cdp=Input.dispatchMouseEvent&params={"type":"mouseReleased","button":"left","clickCount":1,"x":35,"y":30}
+cra://debug?cdp=Input.insertText&params={"text":"supplier draft"}
+cra://debug?cdp=Runtime.evaluate&params={"expression":"document.getElementById('draft').value"}
+expect-log Cra cdp Runtime.evaluate .*"value":"supplier draft"
+cra://debug?comparison=focusSource
+cra://debug?comparison=click&x=35&y=44
+wait 1
+cra://debug?comparison=protected
+expect-log comparison protected: source=n=comparison-source preview=n=comparison-6 focus=n=comparison-source group=n=comparison-source,n=comparison-2,n=comparison-5 tabs=n=comparison-2,n=comparison-5,n=comparison-source$
+cra://debug?clickNextDialog=Cancel&in=Keep%20This%20Preview%3F
+cra://action/closeTab
+expect-log next dialog Keep This Preview\?: Cancel answered
+cra://debug?comparison=cancelled
+expect-log comparison cancelled: source=n=comparison-source preview=n=comparison-6 focus=n=comparison-source group=n=comparison-source,n=comparison-2,n=comparison-5 tabs=n=comparison-2,n=comparison-5,n=comparison-source$
+cra://debug?comparison=focusDetail
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'after cancel '+document.getElementById('draft').value"}
+expect-log Cra cdp Runtime.evaluate .*"value":"after cancel supplier draft"
+cra://debug?comparison=focusSource
+cra://debug?clickNextDialog=Close%20Preview&in=Keep%20This%20Preview%3F
+cra://action/closeTab
+expect-log next dialog Keep This Preview\?: Close Preview answered
+wait 1
+cra://debug?comparison=finished
+expect-log comparison finished: source=- preview=- .* group=- tabs=n=comparison-2,n=comparison-5$
+reject-log fault:

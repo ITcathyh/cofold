@@ -1,0 +1,232 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1200" height="620" viewBox="0 0 1200 620" role="img" aria-labelledby="title description">
+  <title id="title">Previewing links in Cofold</title>
+  <desc id="description">A travel guide stays open on the left as links to Mount Fuji, Kyoto and Tokyo open on the right. Only the guide appears in the sidebar.</desc>
+  <style>
+    text { font-family: -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif }
+    .serif { font-family: Georgia,"Times New Roman",serif }
+    .label { font-size: 13px; font-weight: 650; letter-spacing: 2.5px }
+    .place { font-size: 64px; letter-spacing: -3px }
+    .line { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round }
+    .kyoto, .tokyo { opacity: 0 }
+    @media (prefers-reduced-motion: no-preference) {
+      .kyoto { animation: kyoto 12s infinite }
+      .tokyo { animation: tokyo 12s infinite }
+      .active, .cursor { animation: select 12s ease-in-out infinite }
+      .click { animation: click 4s ease-out infinite }
+      @keyframes kyoto { 0%,32%,69%,100% { opacity: 0 } 35%,68% { opacity: 1 } }
+      @keyframes tokyo { 0%,65%,100% { opacity: 0 } 68%,97% { opacity: 1 } }
+      @keyframes select {
+        0%,26%,98%,100% { transform: translateY(0) }
+        32%,59% { transform: translateY(84px) }
+        65%,91% { transform: translateY(168px) }
+      }
+      @keyframes click { 0%,94% { opacity: 0 } 95% { opacity: 1 } 100% { opacity: 0 } }
+    }
+  </style>
+  <defs>
+    <linearGradient id="sky" x2="1" y2=".65">
+      <stop stop-color="#ffc08a"/><stop offset=".28" stop-color="#f894bd"/><stop offset=".64" stop-color="#9b82ff"/><stop offset="1" stop-color="#3961df"/>
+    </linearGradient>
+    <linearGradient id="glass" x2=".35" y2="1">
+      <stop stop-color="#342838"/><stop offset=".53" stop-color="#27243e"/><stop offset="1" stop-color="#172343"/>
+    </linearGradient>
+    <linearGradient id="morning" x2="0" y2="1">
+      <stop stop-color="#8dd6ed"/><stop offset=".48" stop-color="#ffe4b6"/><stop offset=".74" stop-color="#ff9168"/><stop offset="1" stop-color="#fca483"/>
+    </linearGradient>
+    <linearGradient id="water" x2="0" y2="1">
+      <stop stop-color="#51b2ce"/><stop offset="1" stop-color="#13558a"/>
+    </linearGradient>
+    <linearGradient id="evening" x2="0" y2="1">
+      <stop stop-color="#ffc596"/><stop offset=".56" stop-color="#ff8051"/><stop offset="1" stop-color="#9c3546"/>
+    </linearGradient>
+    <linearGradient id="night" x2="0" y2="1">
+      <stop stop-color="#111c50"/><stop offset=".48" stop-color="#5c54b1"/><stop offset=".85" stop-color="#ff867c"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-30%" width="140%" height="170%">
+      <feDropShadow dy="12" stdDeviation="16" flood-color="#110e44" flood-opacity=".38"/>
+    </filter>
+    <clipPath id="frame"><rect width="1200" height="620" rx="26"/></clipPath>
+    <clipPath id="page"><rect width="430" height="480" rx="9"/></clipPath>
+    <path id="arrow" d="M0 13 13 0M2 0h11v11" class="line"/>
+    <path id="birds" d="M0 3q7-3 13 3 2-6 10-6m8-13q5-1 9 4 3-4 9-3m-42-8q5 0 8 4 3-5 9-4" class="line"/>
+    <path id="pine" d="M0 0-10 24h5l-12 19h8l-13 23h44L9 43h8L5 24h5Z"/>
+    <g id="grove">
+      <use xlink:href="#pine" transform="translate(0 2) scale(1.2)"/>
+      <use xlink:href="#pine" x="24" y="18"/>
+      <use xlink:href="#pine" transform="translate(54 -6) scale(1.4)"/>
+      <use xlink:href="#pine" x="82" y="12"/>
+    </g>
+    <path id="roof" d="M-22 0Q-46 24-96 20l15 9 57 7h48l57-7 15-9Q46 24 22 0Z"/>
+    <g id="storey">
+      <path fill="#4a2237" d="M-52 21H52V65H-52z"/>
+      <path fill="#ff8b55" d="M-43 36h6v18h-6zm12 0h6v18h-6zm55 0h6v18h-6zm12 0h6v18h-6z"/>
+      <use xlink:href="#roof" fill="#221d37"/>
+      <path stroke="#fd6043" stroke-width="4" d="M-62 52H62"/>
+    </g>
+    <pattern id="windows" width="16" height="17" patternUnits="userSpaceOnUse">
+      <path fill="#ffb479" d="M3 1h6v3H3z"/><path fill="#779ef4" d="M3 8h6v3H3z"/>
+    </pattern>
+
+    <!-- Each destination is also the thumbnail for its link. -->
+    <g id="fuji" clip-path="url(#page)">
+      <rect width="430" height="480" fill="url(#morning)"/>
+      <circle cx="298" cy="214" r="66" fill="#ff593b"/>
+      <use xlink:href="#birds" x="65" y="184" color="#2f4574"/>
+      <path fill="#fff9e0" d="M0 222h197l-45-4-10-3-71-1-16-5H0zm430-38h-99l18-3 17-1 28-5h36z"/>
+      <path fill="#22558c" d="M-12 334Q75 302 161 211l35-1Q275 287 442 342Z"/>
+      <path fill="#418db6" d="m193 210 3 1Q275 287 442 342L201 310l27-14-26-37 27 15z"/>
+      <path fill="#fff9e6" d="m105 264 56-53 35-1 60 50-43-23 6 11-27-18 3 13-15-12-13 22 2-16-31 26 13-22z"/>
+      <path fill="#194478" d="m72 299 67-30-38 27 65-38-53 55zm89-5 16-37-1 37z"/>
+      <path fill="#143968" d="m0 274 70 36 43-6 57 16 54-6 53 6 83-19 70-34v108H0z"/>
+      <path fill="url(#water)" d="M0 333h430v157H0z"/>
+      <path fill="#ffdbab" d="M0 335h430v3H0zm211 10h108l-19 3h-69zm38 9h84l-44 2zm-30 10h82l-21 2zm44 10h91l-65 3zm-28 14h84l-54 2zm47 12h71l-38 2z"/>
+      <path fill="#0a254e" d="m0 307 90 22 22 9 58 8-170 9zm430-14-76 39-79 8 155 7z"/>
+      <path fill="#fff4d4" d="m212 347-20 32h20zm3 11 12 21h-12z"/>
+      <path fill="#112547" d="M187 382h44l-7 6h-29z"/>
+      <path fill="#123b57" d="M0 366q117 95 242 69l188-50v105H0z"/>
+      <g fill="#0b2341">
+        <use xlink:href="#grove" transform="translate(2 341) scale(1.7)"/>
+        <use xlink:href="#grove" transform="translate(348 359) scale(1.2)"/>
+        <path d="M0 383Q169 510 430 407v83H0z"/>
+      </g>
+      <text x="215" y="106" class="serif place" fill="#123254" text-anchor="middle">Mt. Fuji</text>
+    </g>
+    <g id="kyoto" clip-path="url(#page)">
+      <rect width="430" height="480" fill="url(#evening)"/>
+      <circle cx="133" cy="242" r="82" fill="#ffebaf"/>
+      <use xlink:href="#birds" x="120" y="150" color="#50283d"/>
+      <path fill="#de5344" d="m0 251 110 47 80-25 44 20 115-60 81 16v241H0z"/>
+      <path fill="#9e3442" d="m0 283 93 30 81-6 50 23 101-47 105-9v216H0z"/>
+      <g transform="translate(280 205)">
+        <path stroke="#211e39" stroke-width="4" d="M0-68V0m-7-10H7M-6-18H6M-6-26H6M-5-34H5M-5-42H5"/>
+        <path fill="#211e39" d="m-38 8 38-31L38 8Z"/>
+        <use xlink:href="#storey" transform="scale(.74)"/>
+        <use xlink:href="#storey" transform="translate(0 40) scale(.84)"/>
+        <use xlink:href="#storey" transform="translate(0 85) scale(.94)"/>
+        <use xlink:href="#storey" y="135"/>
+        <use xlink:href="#storey" transform="translate(0 187) scale(1.16)"/>
+      </g>
+      <path fill="#41213a" d="m0 347 66-28 97 24-26 5 96 15-22 6v121H0z"/>
+      <path fill="#f97845" d="M24 356h9v48h-9zm14 0h9v48h-9zm14 0h9v48h-9zm41 10h6v41h-6zm11 0h6v41h-6z"/>
+      <path fill="#211c35" d="m0 367 148 36 59 1-18 7 49 15 192-82v146H0z"/>
+      <path stroke="#1c1a33" stroke-width="6" fill="none" d="M-12 191q86 38 133 18l62 5M30 200l68 42m-35-31 35-29"/>
+      <path fill="#b62639" d="M0 127q16-5 27 17 30-10 45 20 34-4 58 23 46-13 49 22-45 11-75-7-29 13-72-3l-32 5zm0 117q53-27 76-16 26-10 50 13-20 20-69 9L0 263z"/>
+      <text x="215" y="106" class="serif place" fill="#482036" text-anchor="middle">Kyoto</text>
+    </g>
+    <g id="tokyo" clip-path="url(#page)">
+      <rect width="430" height="480" fill="url(#night)"/>
+      <circle cx="321" cy="176" r="40" fill="#ffe5ad"/>
+      <path stroke="#fff9de" stroke-width="3" stroke-linecap="round" d="M41 96h0m53 33h0m137 32h0m-172 71h0m88-68h0m214-102h0m39 168h0m-16-112h0M54 62h0m214 212h0M365 253h0m-241-37h0"/>
+      <path stroke="#c3d7ff" d="m259 201 61-22m-259-8 60-22"/>
+      <path fill="#4b408e" d="M0 252h65v82h28v-41h31v58h62v-25h49v27h41v-75h31v57h36v-77h40v69h47v163H0z"/>
+      <path fill="#ff613a" stroke="#ffb65e" stroke-width="3" d="m179 126 14 149 46 145h-23q-35-86-74 0h-22l44-145z"/>
+      <path fill="none" stroke="#ffce76" stroke-width="3" d="M177 201h5m-14 41 24 28-32 28 45 21-68 42h87l-68-42 41-21-31-28 24-28"/>
+      <path fill="#ffda85" d="M163 215h32v11h-32zm-14 70h60v15h-60z"/>
+      <g fill="#1e2359"><path id="blocks" d="M0 292h42v60h16v-31h50v80h49v39h64v-60h28v-58h38v32h32v-54h36v-70h55v39h20v221H0z"/></g>
+      <use xlink:href="#blocks" fill="url(#windows)" opacity=".7"/>
+      <path fill="#101631" d="M0 365h64v37h33v42h53v-37h42v41h31v-23h37v-52h67v-23h47v57h56v83H0z"/>
+      <path stroke="#83d8fc" stroke-width="6" d="M14 383h34m-34 12h34m-34 12h34m225-21h40m-40 12h40"/>
+      <path stroke="#ff677d" stroke-width="6" d="M342 363v64m14-64v64M94 344H69"/>
+      <text x="215" y="106" class="serif place" fill="#fff6da" text-anchor="middle">Tokyo</text>
+    </g>
+  </defs>
+  <g clip-path="url(#frame)">
+    <rect width="1200" height="620" fill="url(#sky)"/>
+    <path d="M0 403Q388-51 836-28L0 0Z" fill="#fff4bb" opacity=".34"/>
+    <path d="M0 518Q382 199 898-15" stroke="#fff" stroke-opacity=".45" fill="none" stroke-width="2"/>
+    <path d="M40 620Q412 457 1200 430V620Z" fill="#7585ff"/>
+    <path d="M446 620Q944 578 1200 206V620Z" fill="#68dce6"/>
+    <path d="M658 620Q984 573 1200 364" stroke="#fff" stroke-opacity=".65" fill="none" stroke-width="2"/>
+    <rect x="44" y="40" width="1112" height="540" rx="21" fill="url(#glass)" filter="url(#shadow)" stroke="#fff" stroke-opacity=".45" stroke-width="2"/>
+  </g>
+
+  <!-- Sidebar -->
+  <g fill="#f6f4fe" color="#ece9fa" font-size="18">
+    <circle cx="72" cy="68" r="7" fill="#ff6059"/><circle cx="95" cy="68" r="7" fill="#ffbc37"/><circle cx="118" cy="68" r="7" fill="#29ca47"/>
+    <g class="line" opacity=".85"><rect x="220" y="60" width="22" height="16" rx="3"/><path d="M228 60v16"/></g>
+    <g fill="#fff" opacity=".1">
+      <rect x="60" y="98" width="43" height="44" rx="10"/><rect x="108" y="98" width="43" height="44" rx="10"/>
+      <rect x="156" y="98" width="43" height="44" rx="10"/><rect x="204" y="98" width="43" height="44" rx="10"/>
+    </g>
+    <g class="line">
+      <g color="#83cbff"><rect x="70" y="112" width="23" height="16" rx="3"/><path d="m71 114 11 8 10-8"/></g>
+      <g color="#ffbe9d"><rect x="119" y="111" width="21" height="19" rx="4"/><path d="M120 117h19m-15-8v5m11-5v5m-9 9h6"/></g>
+      <g color="#c3b2ff"><circle cx="178" cy="120" r="11"/><path d="M178 113v8l5 3"/></g>
+      <g color="#72dbbf"><path d="m215 113 7-3 8 3 6-3v18l-6 3-8-3-7 3zm7-3v18m8-15v16"/></g>
+    </g>
+    <path fill="#b2b4d2" d="m70 171 6-1 7-10 3 1-4 10 7 3v2l-9-1-4 6-2-1 2-7-6-1z"/>
+    <text x="98" y="177" font-size="16" fill="#c2bdd5" font-weight="600">Travel</text>
+    <rect x="60" y="191" width="187" height="41" rx="9" fill="white" opacity=".19"/>
+    <circle cx="80" cy="212" r="10" fill="#fff8ef"/><circle cx="80" cy="212" r="5" fill="#ef4a34"/>
+    <text x="102" y="218" font-weight="550">Japan by rail</text>
+    <path d="M71 247h8l4 4h7v13H71zm0 4h12" class="line"/>
+    <text x="102" y="263">Bookings</text>
+    <path d="M71 291h8l4 4h7v13H71zm0 4h12" class="line"/>
+    <text x="102" y="307">Reading list</text>
+    <path stroke="#fff" opacity=".2" d="M69 333h168M69 522h168"/>
+    <g class="line" color="#acbfff"><circle cx="80" cy="364" r="10"/><ellipse cx="80" cy="364" rx="4.5" ry="10"/><path d="M70 364h20"/></g>
+    <text x="102" y="370">Timetables</text>
+    <path fill="#a2d8ff" d="M74 415a6 6 0 0 1-1-12 8 8 0 0 1 15 2 5 5 0 0 1-1 10Z"/>
+    <text x="102" y="414">Weather</text>
+    <path d="M80 445v14m-7-7h14" class="line" opacity=".65"/>
+    <text x="102" y="458" opacity=".65">New Tab</text>
+    <g class="line" opacity=".75">
+      <path d="M71 543v15m5-15v15m5-15 5 15m144-14v14m-7-7h14"/>
+      <path d="M109 550l9-8 9 8m-16 0v9h14v-9m51 8 6-12 4 8 5-11 7 15z"/>
+    </g>
+    <circle cx="152" cy="551" r="15" fill="#fff" opacity=".17"/>
+    <path fill="#f4ca6a" d="m144 554 5-4 1-9 3 2 2 7 6 4-1 2-7-2-1 5h-2l-1-5-5 2z"/>
+  </g>
+
+  <!-- The preview bar stays in place above both pages. -->
+  <g fill="#f3f2fc" color="#f3f2fc" font-size="16" font-weight="500">
+    <text x="282" y="73">Preview Left Links on the Right</text>
+    <text x="727" y="73">Preview</text>
+    <rect x="928" y="52" width="177" height="30" rx="9" fill="#fff" opacity=".13"/>
+    <text x="963" y="73">Keep This Page</text>
+    <path d="M943 60h11v15l-5.5-4-5.5 4zM631 67h17m-7-7 7 7-7 7" class="line"/>
+    <path d="m665 61 12 12m0-12-12 12m454-12 12 12m0-12-12 12m-216-6h-17m7-7-7 7 7 7" class="line"/>
+  </g>
+  <g transform="translate(713 88)">
+    <use xlink:href="#fuji"/>
+    <use xlink:href="#kyoto" class="kyoto"/>
+    <use xlink:href="#tokyo" class="tokyo"/>
+    <text x="215" y="38" class="label" text-anchor="middle" fill="#123254">POSTCARDS FROM JAPAN</text>
+    <text x="215" y="38" class="label tokyo" text-anchor="middle" fill="#fff6da">POSTCARDS FROM JAPAN</text>
+  </g>
+  <g transform="translate(268 88)" fill="#232234">
+    <rect width="435" height="480" rx="9" fill="#fffaf0"/>
+    <circle cx="43" cy="43" r="13" fill="#f34c34"/>
+    <path d="M28 41h30m-30 5h30" stroke="#fffaf0" stroke-width="2"/>
+    <text x="69" y="48" class="label">FIELD NOTES</text>
+    <text x="403" y="48" class="label" text-anchor="end">VOL. 08</text>
+    <path d="M30 72h375m-375 360h375" stroke="#222031" stroke-opacity=".23"/>
+    <text x="28" y="140" class="serif" font-size="58" letter-spacing="-3">Japan <tspan font-style="italic">by</tspan> rail</text>
+    <rect x="22" y="169" width="391" height="78" fill="#f6e6cf" rx="13" class="active"/>
+    <g transform="translate(36 179) scale(.12)">
+      <use xlink:href="#fuji"/><use xlink:href="#kyoto" y="700"/><use xlink:href="#tokyo" y="1400"/>
+    </g>
+    <g font-size="23" font-weight="600">
+      <text x="107" y="206">Mt. Fuji</text>
+      <text x="107" y="290">Kyoto</text>
+      <text x="107" y="374">Tokyo</text>
+    </g>
+    <g font-size="17" fill="#66616b">
+      <text x="107" y="229">Along the lake</text>
+      <text x="107" y="313">Temple walks</text>
+      <text x="107" y="397">After dark</text>
+    </g>
+    <g color="#393347">
+      <use xlink:href="#arrow" x="369" y="200"/><use xlink:href="#arrow" x="369" y="284"/><use xlink:href="#arrow" x="369" y="368"/>
+    </g>
+    <text x="32" y="461" class="label">THREE STOPS</text>
+    <path stroke="#f34c34" stroke-width="2" d="M306 456h93"/>
+    <g stroke="#f34c34" fill="#fffaf0" stroke-width="3">
+      <circle cx="306" cy="456" r="5"/><circle cx="352" cy="456" r="5"/><circle cx="399" cy="456" r="5"/>
+    </g>
+    <g class="cursor">
+      <circle cx="326" cy="210" r="19" stroke="#ec5034" stroke-width="3" fill="none" opacity="0" class="click"/>
+      <path d="m326 210 2 31 8-7 7 13 6-3-7-13 11-2z" fill="#1b1726" stroke="white" stroke-width="2.5" stroke-linejoin="round"/>
+    </g>
+  </g>
+</svg>

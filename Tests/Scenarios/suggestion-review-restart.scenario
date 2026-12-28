@@ -1,0 +1,45 @@
+# Same URL in two archive records and the current profile’s history. Exercise the actual keyboard actions.
+pace 0.4
+seed settings.json {"hasSeenImportPrompt":true,"toolbarDefaultMigrated":true,"showToolbar":false,"searchSuggestions":false}
+seed history.json [{"url":"https://northwind.example.com/reports","title":"Northwind Reports","lastVisit":"2026-11-19T08:00:00Z","visitCount":4,"profiles":["default"]}]
+seed archive.json [{"archivedAt":"2026-11-20T08:00:00Z","reason":"auto","sourceSpaceID":"A0000000-0000-0000-0000-000000000009","wasPinned":false,"item":{"id":"E0000000-0000-0000-0000-000000000001","children":[],"isUnread":false,"createdAt":"2026-11-19T08:00:00Z","data":{"tab":{"_0":{"url":"https://northwind.example.com/reports","savedURL":"https://northwind.example.com/reports","savedTitle":"Northwind Reports","faviconKey":"northwind.example.com"}}}},"sourceProfile":"default"},{"archivedAt":"2026-11-18T08:00:00Z","reason":"auto","sourceSpaceID":"A0000000-0000-0000-0000-000000000009","wasPinned":false,"item":{"id":"E0000000-0000-0000-0000-000000000002","children":[],"isUnread":false,"createdAt":"2026-11-17T08:00:00Z","data":{"tab":{"_0":{"url":"https://northwind.example.com/reports","savedURL":"https://northwind.example.com/reports","savedTitle":"Northwind Reports","faviconKey":"northwind.example.com"}}}},"sourceProfile":"default"},{"archivedAt":"2026-11-20T08:00:00Z","reason":"auto","sourceSpaceID":"A0000000-0000-0000-0000-000000000009","wasPinned":false,"item":{"id":"E0000000-0000-0000-0000-000000000003","children":[],"isUnread":false,"createdAt":"2026-11-19T08:00:00Z","data":{"tab":{"_0":{"url":"https://northwind.example.com/invoices","savedURL":"https://northwind.example.com/invoices","savedTitle":"Northwind Invoices","faviconKey":"northwind.example.com"}}}},"sourceProfile":"default"}]
+cra://open?url=${PAGE}?n=start
+expect-log loaded 127\.0\.0\.1
+cra://commandbar?query=northwind
+until-log cra://debug?commandBarRows=before command bar rows before: .*history:https://northwind\.example\.com/reports
+cra://debug?commandBarDelete=northwind.example.com/reports
+expect-log command bar delete point: [0-9]
+cra://debug?reviewEvent=review
+until-log cra://debug?commandBarReview=before command bar review before: history=1 archive=2 saved=0 confirming=0
+cra://debug?reviewEvent=delete
+until-log cra://debug?commandBarReview=pending command bar review pending: history=1 archive=2 saved=0 confirming=1
+cra://debug?reviewEvent=cancel
+until-log cra://debug?commandBarReview=cancel command bar review cancel: none hidden=0
+cra://debug?reviewEvent=review
+cra://debug?reviewEvent=hide
+until-log cra://debug?commandBarReview=hidden command bar review hidden: none hidden=1
+cra://debug?commandBarRows=hidden
+expect-log command bar rows hidden: .*northwind\.example\.com/invoices
+reject-log command bar rows hidden: .*northwind\.example\.com/reports
+cra://debug?reviewEvent=undo
+until-log cra://debug?commandBarRows=undo command bar rows undo: .*history:https://northwind\.example\.com/reports
+cra://debug?commandBarDelete=northwind.example.com/reports
+expect-log command bar delete point: [0-9]
+cra://debug?reviewEvent=review
+until-log cra://debug?commandBarReview=intact command bar review intact: history=1 archive=2 saved=0 confirming=0
+cra://debug?reviewEvent=delete
+until-log cra://debug?commandBarReview=ready command bar review ready: history=1 archive=2 saved=0 confirming=1
+cra://debug?reviewEvent=confirm
+expect-log command bar deleted a visited page
+until-log cra://debug?commandBarRows=deleted command bar rows deleted: .*northwind\.example\.com/invoices
+reject-log command bar rows deleted: .*northwind\.example\.com/reports
+cra://dismiss
+relaunch
+cra://open?url=${PAGE}?n=again
+expect-log loaded 127\.0\.0\.1
+cra://commandbar?query=northwind
+until-log cra://debug?commandBarIcon=northwind.example.com/invoices command bar icon northwind\.example\.com/invoices: row=[0-9]
+cra://debug?commandBarIcon=northwind.example.com/reports
+expect-log command bar icon northwind\.example\.com/reports: none in [1-9]
+cra://dismiss
+reject-log fault:

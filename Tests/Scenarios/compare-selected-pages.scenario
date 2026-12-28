@@ -1,0 +1,28 @@
+# Reading uses the real Tabs command and original DOM. All three navigations are fixtures.
+env CRA_TIDY_FAKE_MODEL=off
+env CRA_L10N_LANGUAGE=en
+seed settings.json {"hasSeenImportPrompt":true,"toolbarDefaultMigrated":true,"autoArchiveEnabled":false}
+cra://open?url=${ORIGIN}/ask.html?n=one
+expect-log n=one HTTP
+cra://open?url=${ORIGIN}/ask.html?n=two
+expect-log n=two HTTP
+cra://open?url=${ORIGIN}/ask.html?n=three
+expect-log n=three HTTP
+cra://debug?pickedMenu=3
+cra://action/compareSelectedPages
+cra://debug?pageComparison=exclude-first
+expect-log compare exclude-first: participants=3 included=2 captured=0 excerpts=0$
+cra://debug?pageComparison=start
+cra://debug?pageComparison=field%3DStandBy
+until-log cra://debug?pageComparison=result compare result: participants=3 included=2 captured=2 excerpts=2$
+cra://debug?pageComparison=jump
+expect-log compare jump: found source$
+cra://debug?findStep=next
+expect-log find generation=.* count=1 ordinal=1 final=true purpose=ordinary
+cra://debug?pickedMenu=3
+cra://action/compareSelectedPages
+cra://debug?pageComparison=start-stop
+expect-log compare start-stop: participants=3 included=3 captured=0 excerpts=0$
+cra://debug?pageComparison=after-stop
+expect-log compare after-stop: participants=3 included=3 captured=0 excerpts=0$
+cra://debug?checkStore=1

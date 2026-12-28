@@ -1,0 +1,3 @@
+#2888  Packages/CraCore/Tests/CraCoreTests/PictureInPictureFrontTests.swift::aPressWithTheBrowserWindowInStageManagersStripLeavesCraBehind  cbdf5fb8f6be
+#2888  Packages/CraCore/Tests/CraCoreTests/WindowCoverageTests.swift::aWindowInStageManagersStripIsNotBackInSight  0af19ecbcd5b
+#2888  Tests/Scenarios/pip-press-stage-manager.scenario  988b29c6015c

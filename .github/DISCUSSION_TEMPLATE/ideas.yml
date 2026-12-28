@@ -1,0 +1,39 @@
+title: ""
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Report bugs in [Cofold issues](https://github.com/ITcathyh/cofold/issues/new/choose).
+  - type: checkboxes
+    id: searched
+    attributes:
+      label: Before you post
+      options:
+        - label: I searched Ideas and this isn't there yet. (If it is, upvote it and add your use case as a comment.)
+          required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you're trying to do, and what gets in the way today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea
+      description: How it could work in Cofold. A sketch or a screenshot from another app helps.
+    validations:
+      required: true
+  - type: textarea
+    id: arc
+    attributes:
+      label: Arc
+      description: Did Arc have anything like it? If it did, this is an issue instead.
+      value: Arc didn't have this.
+    validations:
+      required: true
+  - type: markdown
+    attributes:
+      value: |
+        The upstream Cra workflow closes an idea open for 14 days with fewer than 4 upvotes. That workflow is disabled here.

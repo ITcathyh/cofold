@@ -1,0 +1,33 @@
+# Production review on a machine without the model. The current page and an unchecked tab stay loose.
+env CRA_TIDY_FAKE_MODEL=off
+seed settings.json {"hasSeenImportPrompt":true,"toolbarDefaultMigrated":true,"tidyTabs":true,"autoArchiveEnabled":false}
+cra://open?url=${PAGE}?n=review1
+expect-log n=review1 HTTP
+cra://open?url=${PAGE}?n=review2
+expect-log n=review2 HTTP
+cra://open?url=${PAGE}?n=review3
+expect-log n=review3 HTTP
+cra://open?url=${PAGE}?n=review4
+expect-log n=review4 HTTP
+cra://open?url=${PAGE}?n=review5
+expect-log n=review5 HTTP
+cra://open?url=${PAGE}?n=review6
+expect-log n=review6 HTTP
+cra://action/reviewTodayTabs
+until-log cra://debug?tidyReview=ready tidy review ready: proposed=5 selected=5$
+cra://debug?todayOrder=preview
+reject-log today order preview: .*\{
+cra://debug?tidyReview=uncheck-first
+expect-log tidy review uncheck-first: proposed=5 selected=4$
+cra://debug?tidyReview=apply
+cra://debug?todayOrder=applied
+expect-log today order applied: .*n=review6.*n=review5.*\{
+# The skipped tab is still eligible as soon as the preview closes.
+cra://action/reviewTodayTabs
+until-log cra://debug?tidyReview=after-apply tidy review after-apply: proposed=1 selected=1$
+cra://debug?tidyReview=cancel
+cra://debug?undoTidy=1
+cra://debug?todayOrder=undone
+reject-log today order undone: .*\{
+expect-log today order undone: .*n=review6.*n=review5.*n=review4.*n=review3.*n=review2.*n=review1$
+cra://debug?checkStore=1

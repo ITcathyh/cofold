@@ -1,0 +1,23 @@
+# The real divider button names the next action. The toast undoes only the batch it announced.
+budget rss=1000 stalls50=35
+pace 0.4
+seed settings.json {"hasSeenImportPrompt":true,"toolbarDefaultMigrated":true,"showToolbar":false}
+cra://open?url=${PAGE}?n=first
+cra://open?url=${PAGE}?n=second
+cra://open?url=${PAGE}?n=third
+wait 1
+cra://debug?selectTab=n=second
+cra://debug?sidebarHover=1
+wait 1
+cra://debug?todayClearTitle=before
+expect-log today clear title before: Archive 2$
+cra://debug?clickTodayClear=first
+until-log cra://debug?todayOrder=once today order once: \S+n=second$
+cra://debug?todayClearTitle=last
+expect-log today clear title last: Archive Current Tab$
+cra://debug?toastPress=Undo
+until-log cra://debug?todayOrder=back today order back: \S+n=third \| \S+n=second \| \S+n=first$
+cra://debug?selectedTab=front
+expect-log selected tab front: \S+n=second$
+cra://debug?checkStore=1
+reject-log fault:
