@@ -14,6 +14,8 @@ enum SiteIconLoaderTests {
         ("race", anIconThatArrivesDuringTheFetchStays),
         ("svg", anSVGIconIsDrawnSmall),
         ("large", anIconTooLargeToDownloadIsSkipped),
+        ("limits", aLargePageAndAnExactFitIconStillLoad),
+        ("unusable", unusableIconsAreSkippedAtTheirHeaders),
         ("failed", aSiteThatFailsIsNotAskedAgain),
         ("incognito", anIncognitoSpaceAsksNothing),
         ("unreachable", aSiteThatCantBeReachedIsAskedOnce),
@@ -159,6 +161,32 @@ enum SiteIconLoaderTests {
         await fetch(loader, "http://127.0.0.1:\(site.port)/", into: cache)
         expect(cache.image(forKey: "127.0.0.1").map(color) == blue,
                "an icon past the download limit is skipped for the next")
+    }
+
+    @MainActor private static func aLargePageAndAnExactFitIconStillLoad() async {
+        var image = png(orange, side: 16)!
+        image.append(Data(count: SiteIconLoader.iconLimit - image.count))
+        let site = await LocalSite(pages: [
+            "/": .html("<link rel=icon href=/exact>" + String(repeating: " ", count: SiteIconLoader.pageLimit)),
+            "/exact": .png(image),
+        ])
+        let cache = FaviconCache(), loader = SiteIconLoader()
+        await fetch(loader, "http://127.0.0.1:\(site.port)/", into: cache)
+        expect(site.paths == ["/", "/exact"], "the start of an oversized page still names the icon")
+        expect(cache.image(forKey: "127.0.0.1").map(color) == orange, "an icon at the limit loads")
+    }
+
+    @MainActor private static func unusableIconsAreSkippedAtTheirHeaders() async {
+        let site = await LocalSite(pages: [
+            "/": .html(#"<link rel=icon href=/missing><link rel=icon href=/huge>"#),
+            "/missing": .init(type: "text/html", body: Data(), reply: .stallDuringBody(status: 404, length: 65536)),
+            "/huge": .init(type: "image/png", body: Data(), reply: .stallDuringBody(status: 200, length: SiteIconLoader.iconLimit + 1)),
+            "/favicon.ico": .png(png(blue, side: 16)),
+        ])
+        let cache = FaviconCache(), loader = SiteIconLoader(deadline: .seconds(5))
+        await fetch(loader, "http://127.0.0.1:\(site.port)/", into: cache)
+        expect(site.paths == ["/", "/missing", "/huge", "/favicon.ico"], "unusable icons do not hold the fetch slot: \(site.paths)")
+        expect(cache.image(forKey: "127.0.0.1").map(color) == blue, "the fallback icon still loads")
     }
 
     @MainActor private static func aSiteThatFailsIsNotAskedAgain() async {
@@ -728,7 +756,7 @@ final class LocalSite: @unchecked Sendable {
     struct Page {
         /// What the site does once it has read the request: answers, redirects to a path, closes the
         /// connection, or keeps it open.
-        enum Reply: Equatable { case answer, redirect(String), drop, hang }
+        enum Reply: Equatable { case answer, redirect(String), drop, hang, stallDuringBody(status: Int, length: Int) }
         var type: String
         var body: Data
         var reply = Reply.answer
@@ -785,8 +813,16 @@ final class LocalSite: @unchecked Sendable {
         }
         var status = page == nil ? "404 Not Found" : "200 OK"
         if case .redirect(let to)? = page?.reply { status = "302 Found\r\nLocation: \(to)" }
-        var out = Data("HTTP/1.1 \(status)\r\nContent-Type: \(page?.type ?? "text/plain")\r\nContent-Length: \(page?.body.count ?? 0)\r\nConnection: close\r\n\r\n".utf8)
-        out.append(page?.body ?? Data())
+        var body = page?.body ?? Data()
+        var length = body.count
+        if case .stallDuringBody(let code, let total)? = page?.reply {
+            status = "\(code) Test\r\nCache-Control: no-store"
+            length = total
+            // URLSession may wait for the first bytes before delivering the response headers.
+            body = Data(count: 4096)
+        }
+        var out = Data("HTTP/1.1 \(status)\r\nContent-Type: \(page?.type ?? "text/plain")\r\nContent-Length: \(length)\r\nConnection: close\r\n\r\n".utf8)
+        out.append(body)
         out.withUnsafeBytes { raw in
             var sent = 0
             while sent < raw.count {
@@ -794,6 +830,9 @@ final class LocalSite: @unchecked Sendable {
                 guard n > 0 else { return }
                 sent += n
             }
+        }
+        if case .stallDuringBody? = page?.reply {
+            while read(c, &buffer, buffer.count) > 0 {}
         }
     }
 }

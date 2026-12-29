@@ -55,10 +55,10 @@ final class SidebarStore {
     @ObservationIgnored private var typedHostsKept: (version: Int, profile: UUID?, hosts: Set<String>)?
     /// archive.json is by far the largest file; it is written only when the archive changed.
     @ObservationIgnored private var archiveChanged = false
-    // Quit takes two snapshots. These two large files can keep their on-disk versions until the first edit.
-    @ObservationIgnored private var archiveOnDisk = false
+    @ObservationIgnored private var archiveOnDisk = false // Both quit snapshots can reuse unchanged archive and history files.
     @ObservationIgnored private var historyOnDisk: FileStamp?
     @ObservationIgnored private var historySnapshotVersion: Int?
+    @ObservationIgnored private var sidebarSnapshotKey: DocumentKey?
     /// What the archive's next save writes: the entries put in front of it, or the whole file (ArchiveRecent).
     @ObservationIgnored private var archiveGrowth = ArchiveGrowth()
     @ObservationIgnored private var lastSavedPrefs: WindowPrefs?
@@ -700,8 +700,17 @@ extension SidebarStore {
         schedulePrefsSave()
     }
 
+    /// Pair the key with the actual snapshot, including any edits that joined the wait. Keep no tab array.
+    private func sidebarSnapshot() -> SidebarDocument {
+        let snapshot = document
+        var rest = snapshot
+        rest.items = []
+        sidebarSnapshotKey = DocumentKey(itemChanges: items.changeCount, rest: rest, incognito: incognitoSpaceIDs)
+        return snapshot
+    }
+
     private func scheduleSidebarSave(delay: TimeInterval = 0.4) {
-        sidebarFile.save(delay: delay) { [weak self] in self?.document }
+        sidebarFile.save(delay: delay) { [weak self] in self?.sidebarSnapshot() }
     }
 
     private func archiveDidChange() {
@@ -789,7 +798,7 @@ extension SidebarStore {
 
     func save(sidebarWindow: TimeInterval? = nil) {
         if let sidebarWindow {
-            sidebarFile.saveWithin(sidebarWindow) { [weak self] in self?.document }
+            sidebarFile.saveWithin(sidebarWindow) { [weak self] in self?.sidebarSnapshot() }
         } else {
             scheduleSidebarSave()
         }
@@ -804,7 +813,10 @@ extension SidebarStore {
         archiveChanged = false
         let cleanPrefs = prefs.withoutIncognito
         lastSavedPrefs = cleanPrefs
-        sidebarFile.saveNow(document)
+        // Always honor pending edits: two spellings can compare equal but encode differently.
+        if sidebarFile.isWaiting || sidebarSnapshotKey != documentKey || !sidebarFile.latestSnapshotIsSaved {
+            sidebarFile.saveNow(sidebarSnapshot())
+        }
         archiveOnDisk = archiveFile.saveNow(archive, unchanged: archiveOnDisk)
         archiveGrowth = ArchiveGrowth(added: 0)
         if !keepsSavedWindows { prefsStore.saveNow(cleanPrefs) }
@@ -2129,7 +2141,7 @@ extension SidebarStore {
         blankSpaceIDs.removeAll()
         for id in items.all.keys { items[id] = nil }
         installInitialSidebar(backup.document, windows: backup.windows)
-        sidebarFile.saveNow(document)
+        sidebarFile.saveNow(sidebarSnapshot())
         prefsStore.saveNow(prefs.withoutIncognito)
     }
 

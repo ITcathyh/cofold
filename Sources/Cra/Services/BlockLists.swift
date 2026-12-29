@@ -689,7 +689,7 @@ extension BlockLists {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys]
             let encoded = try encoder.encode(filters)
-            if (try? Data(contentsOf: acceptedURL)) == encoded { return }
+            if FilterSnapshotPublish.fileMatches(acceptedURL, contents: encoded) { return }
             try encoded.write(to: acceptedURL, options: .atomic)
         } catch {
             CraLog.note("Could not save the accepted filters for restart: " + error.localizedDescription)

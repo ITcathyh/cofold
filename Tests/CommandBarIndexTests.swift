@@ -475,6 +475,7 @@ enum CommandBarIndexTests {
         guard let saved = rows("sparrow", original).first(where: { $0.url == url }) else {
             check(false, "Work lists the original archived page"); return
         }
+        check(saved.spaceID == changed && saved.subtitle.contains("Moved"), "an archived row shows its source space")
         store.setProfile(nil, forSpace: changed)
         check(!rows("sparrow", home).contains { $0.url == url } && !rows("", home).contains { $0.url == url },
               "changing the space profile does not expose Work's archive in search or recents")
@@ -485,7 +486,10 @@ enum CommandBarIndexTests {
             check(false, "Personal can still review its own visit"); return
         }
         check(personal.archiveIDs.isEmpty && engine.remove(personal, space: home) == .removed, "Personal can remove only its own history")
-        check(rows("sparrow", original).contains { $0.id == saved.id }, "Work can still find its archived page")
+        let moved = rows("sparrow", original).first { $0.id == saved.id }
+        check(moved != nil, "Work can still find its archived page")
+        check(moved?.spaceID == nil && moved?.subtitle.contains("Moved") == false,
+              "a profile change hides the former space name on the archived row")
         store.setSuggestionHidden(true, url: url, profile: nil)
         store.setSuggestionHidden(true, url: url, profile: work)
         store.removeFromArchive(tab.id)

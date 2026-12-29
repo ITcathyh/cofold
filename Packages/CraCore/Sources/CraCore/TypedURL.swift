@@ -50,6 +50,10 @@ public enum TypedURL {
         let t = s.trimmingCharacters(in: .whitespaces)
         if filePaths && isFilePath(t) { return true }
         if t.isEmpty || t.contains(" ") { return false }
+        // Apart from paths and localhost, every address below needs a dot, slash or colon.
+        // Avoid running the host patterns over an entire pasted search, even without spaces.
+        guard t.utf8.contains(where: { $0 == UInt8(ascii: ".") || $0 == UInt8(ascii: "/") || $0 == UInt8(ascii: ":") })
+            || t.utf8.starts(with: "localhost".utf8) else { return false }
         if t.range(of: #"^[a-zA-Z][a-zA-Z0-9+.\-]*://"#, options: .regularExpression) != nil { return true }
         if !isLocalhost(t), let host = oneWordHost(t) { return t.hasSuffix("/") || typedHosts().contains(host) }
         if isLocalhost(t) || t.hasPrefix("about:") || t.hasPrefix("view-source:") || t.hasPrefix("data:") || t.hasPrefix("file:") { return true }

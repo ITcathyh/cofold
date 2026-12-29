@@ -108,9 +108,13 @@ public enum SiteIcon {
         return ranges.contains { net, bits in a >> (32 - bits) == net >> (32 - bits) }
     }
 
-    private static func attribute(_ name: String, in tag: String) -> String? {
+    private static let attributes = Dictionary(uniqueKeysWithValues: ["rel", "href", "sizes", "type"].map { name in
         let pattern = "(?i)(?:^|\\s)" + name + "\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'>]+))"
-        guard let re = try? NSRegularExpression(pattern: pattern),
+        return (name, try! NSRegularExpression(pattern: pattern))
+    })
+
+    private static func attribute(_ name: String, in tag: String) -> String? {
+        guard let re = attributes[name],
               let m = re.firstMatch(in: tag, range: NSRange(tag.startIndex..., in: tag)) else { return nil }
         for i in 1...3 { if let r = Range(m.range(at: i), in: tag) { return String(tag[r]) } }
         return nil

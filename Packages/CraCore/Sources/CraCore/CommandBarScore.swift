@@ -3,8 +3,8 @@ import Foundation
 /// How well typed text matches a tab, an archived tab or a visited page in the command bar (GitHub #617).
 /// The same rules SuggestionEngine had; at 5,000 tabs they ran on Swift strings, grapheme by grapheme,
 /// and scoring alone took about 16 ms a keystroke. An ASCII query against ASCII text (nearly every title
-/// and address) is now matched on its UTF-8 bytes, which gives the same answer; anything else still goes
-/// through String.
+/// and address) is matched on UTF-8 bytes. Titles mixing printable ASCII and basic Han ideographs can
+/// also use byte matches. Other text still goes through String.
 public enum CommandBarScore {
     /// One row's text, prepared once per bar opening.
     public struct Key: Sendable {
@@ -28,13 +28,14 @@ public enum CommandBarScore {
         public let url: String
         public let host: String
         let titleAscii: Bool
+        let simpleTitle: Bool
         let urlAscii: Bool
         let hostAscii: Bool
         let byteMask: UInt32
         let nonAscii: NonAscii?
 
         public var words: [Substring] {
-            if let nonAscii, !titleAscii { return nonAscii.words }
+            if let nonAscii, !simpleTitle { return nonAscii.words }
             return title.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
         }
 
@@ -63,15 +64,17 @@ public enum CommandBarScore {
             let urlMask = Self.asciiMask(url, allowEllipsis: true)
             let hostMask = Self.asciiMask(host)
             titleAscii = titleMask != nil
+            let hanMask = titleAscii ? nil : Self.hanTitleMask(title)
+            simpleTitle = titleAscii || hanMask != nil
             urlAscii = urlMask != nil
             hostAscii = hostMask != nil
-            byteMask = (titleMask ?? .max) | (urlMask ?? .max) | (hostMask ?? .max)
-            if titleAscii && urlAscii && hostAscii {
+            byteMask = (titleMask ?? hanMask ?? .max) | (urlMask ?? .max) | (hostMask ?? .max)
+            if simpleTitle && urlAscii && hostAscii {
                 self.nonAscii = nil
             } else {
                 let nfcTitle: String?
                 let words: [Substring]
-                if titleAscii {
+                if simpleTitle {
                     nfcTitle = nil
                     words = []
                 } else {
@@ -111,8 +114,22 @@ public enum CommandBarScore {
 
         static func printable(_ b: UInt8) -> Bool { b >= 0x20 && b < 0x80 }
 
+        // Basic Han ideographs are already NFC, each a letter and a whole Character among
+        // printable ASCII and other ideographs. No per-word Substrings are needed for these titles.
+        static func hanTitleMask(_ title: String) -> UInt32? {
+            var mask: UInt32 = 0
+            for scalar in title.unicodeScalars {
+                if (0x20..<0x80).contains(scalar.value) {
+                    mask |= 1 &<< scalar.value
+                } else if !(0x4E00...0x9FFF).contains(scalar.value) {
+                    return nil
+                }
+            }
+            return mask
+        }
+
         // The low five bits of each byte select one of 32 bits. Collisions only mean we score
-        // more rows. A non-ASCII field permits every bit, as normalization may change its bytes.
+        // more rows. Fields that may need normalization permit every bit.
         static func asciiMask(_ s: String, allowEllipsis: Bool = false) -> UInt32? {
             CommandBarScore.withUTF8(s) { buf in
                 var end = buf.count
@@ -136,7 +153,7 @@ public enum CommandBarScore {
     public struct Query: Sendable {
         public let text: String
         let ascii: Bool
-        let allWordBytes: Bool
+        let allWordCharacters: Bool
         let byteMask: UInt32
         let requiresUnicode: Bool
         /// NFC, as a key's bytes are.
@@ -148,9 +165,11 @@ public enum CommandBarScore {
         let matches: Bool
 
         /// `text` already lowercased.
-        public init(_ text: String) {
-            self.text = text
-            matches = text.utf8.count <= CommandBarScore.maxQueryBytes
+        public init(_ input: String) {
+            text = input
+            matches = input.utf8.count <= CommandBarScore.maxQueryBytes
+            // Keep pasted text for the search or URL, but prepare no scoring data beyond the limit.
+            let text = matches ? input : ""
             let ascii = text.utf8.allSatisfy(Key.printable)
             self.ascii = ascii
             let bytes = { (s: String) in Array((ascii ? s : s.precomposedStringWithCanonicalMapping).utf8) }
@@ -160,7 +179,7 @@ public enum CommandBarScore {
             // A simple key can still have a trailing ellipsis on its URL. Check normalized bytes:
             // a Greek question mark, for example, normalizes to an ASCII semicolon.
             requiresUnicode = !ascii && !qb.allSatisfy(Key.printable) && !text.contains("…")
-            self.allWordBytes = ascii && qb.allSatisfy(CommandBarScore.isWordByte)
+            self.allWordCharacters = ascii ? qb.allSatisfy(CommandBarScore.isWordByte) : text.allSatisfy { $0.isLetter || $0.isNumber }
             tokens = text.split(separator: " ").map { (String($0), bytes(String($0)), $0.utf8.allSatisfy(Key.printable)) }
         }
     }
@@ -200,7 +219,7 @@ public enum CommandBarScore {
             if requireAllWords || query.tokens.count <= 1, key.byteMask & query.byteMask != query.byteMask { return 0 }
             return asciiQueryScore(query, key, requireAllWords: requireAllWords)
         }
-        if key.nonAscii == nil && query.requiresUnicode && (requireAllWords || query.tokens.count <= 1) { return 0 }
+        if key.titleAscii && key.nonAscii == nil && query.requiresUnicode && (requireAllWords || query.tokens.count <= 1) { return 0 }
         return unicodeScore(query, key, requireAllWords: requireAllWords)
     }
 
@@ -275,16 +294,17 @@ public enum CommandBarScore {
         return withUTF8(text) { tBuf in q.withUnsafeBufferPointer { fuzzy($0, in: tBuf) } }
     }
 
-    private static func titleScoreAscii(_ qb: [UInt8], allWordBytes: Bool, title: String) -> Double {
+    private static func titleScoreBytes(_ qb: [UInt8], allWordCharacters: Bool, title: String) -> Double {
         if qb.isEmpty { return 100 }
         return withUTF8(title) { tBuf in
             qb.withUnsafeBufferPointer { qBuf in
                 if let first = findBytes(tBuf, from: 0, qBuf) {
                     if first == 0 { return 100 }
-                    if allWordBytes {
+                    if allWordCharacters {
                         var idx = first
                         while true {
-                            if !isWordByte(tBuf[idx - 1]) { return 85 }
+                            // A high byte here ends a Han letter, so this is still mid-word.
+                            if tBuf[idx - 1] < 0x80 && !isWordByte(tBuf[idx - 1]) { return 85 }
                             guard let next = findBytes(tBuf, from: idx + 1, qBuf) else { break }
                             idx = next
                         }
@@ -324,14 +344,14 @@ public enum CommandBarScore {
         let qb = query.bytes
         var score = 0.0
         if query.tokens.count > 1 {
-            if key.titleAscii {
+            if key.simpleTitle {
                 if hasPrefixUTF8(key.title, qb) { return 95 }
             } else if hasPrefixUTF8(key.nfcTitle, qb), key.title.hasPrefix(query.text) {
                 return 95
             }
             var hits = 0
             for token in query.tokens {
-                let inTitle = key.titleAscii
+                let inTitle = key.simpleTitle
                     ? containsUTF8(key.title, token.bytes)
                     : (containsUTF8(key.nfcTitle, token.bytes) && key.title.contains(token.text))
                 if inTitle {
@@ -347,8 +367,8 @@ public enum CommandBarScore {
             return score
         }
 
-        if key.titleAscii {
-            score = titleScoreAscii(qb, allWordBytes: query.allWordBytes, title: key.title)
+        if key.simpleTitle {
+            score = titleScoreBytes(qb, allWordCharacters: query.allWordCharacters, title: key.title)
         } else {
             let q = query.text
             let nfcTitle = key.nfcTitle
@@ -416,7 +436,7 @@ public enum CommandBarScore {
                 let hit: Bool
                 if !inTitle && !inURL && !token.bytes.contains(0x20) {
                     hit = false
-                } else if token.ascii && (inTitle ? key.titleAscii : key.urlAscii) {
+                } else if inTitle ? key.simpleTitle : token.ascii && key.urlAscii {
                     hit = true
                 } else {
                     hit = joined.contains(token.text)
@@ -427,7 +447,10 @@ public enum CommandBarScore {
             return score
         }
         let inTitle = containsUTF8(nfcTitle, qb)
-        if inTitle, t.hasPrefix(q) { return 100 }
+        if inTitle && key.simpleTitle {
+            score = titleScoreBytes(qb, allWordCharacters: query.allWordCharacters, title: t)
+            if score == 100 { return score }
+        } else if inTitle, t.hasPrefix(q) { return 100 }
         else if inTitle, key.words.contains(where: { $0.hasPrefix(q) }) { score = 85 }
         else if inTitle, t.contains(q) { score = 65 }
         else if fuzzyUTF8(qb, in: nfcTitle) != nil, let f = fuzzy(q, in: t) { score = 25 + 25 * f }

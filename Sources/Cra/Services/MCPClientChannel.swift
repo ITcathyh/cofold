@@ -237,7 +237,7 @@ final class MCPClientChannel {
 
     private func handleReadable() {
         guard !readScheduled, !readSuspended else { return }
-        var handled = 0
+        var handled = 0, reads = 0
         while !eofReached {
             // Checked before each message, not only each read: one read can hold hundreds.
             if backlog.shouldPause {
@@ -260,6 +260,12 @@ final class MCPClientChannel {
                 handle(piece)
                 continue
             }
+            // A long line may never end. Limit reads too, even when no message is ready yet.
+            if reads == 16 {
+                scheduleRead()
+                return
+            }
+            reads += 1
             let n = readBuffer.withUnsafeMutableBytes { buf -> Int in
                 while true {
                     let r = Darwin.read(fd, buf.baseAddress!, buf.count)

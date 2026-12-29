@@ -1,5 +1,6 @@
 """Exercise the production stdio bridge against a local Unix peer, without Chromium."""
 import json
+import os
 import pathlib
 import socket
 import subprocess
@@ -39,6 +40,35 @@ with tempfile.TemporaryDirectory(prefix="cra-mcp-wire-", dir="/tmp") as folder:
     big = [r for r in replies if r["id"] == "big"]
     assert len(big) == 1 and big[0]["error"]["code"] == -32600 and "over 1 MB" in big[0]["error"]["message"], big
     assert [r["id"] for r in replies if r["id"] != "big"] == list(range(21)), replies
+    worker.join(timeout=5)
+    assert not worker.is_alive() and not failures, failures
+
+    # One call in flight at a time. Temporary JSON objects must not keep all past requests alive.
+    worker = threading.Thread(target=serve, daemon=True)
+    worker.start()
+    with subprocess.Popen([sys.argv[1], "--mcp", path], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE) as bridge:
+        def rss_kib():
+            return int(subprocess.check_output(["ps", "-o", "rss=", "-p", str(bridge.pid)]))
+
+        large = b'{"jsonrpc":"2.0","method":"ping","params":{"pad":"' + b"x" * 524288 + b'"},"id":'
+        timeout = threading.Timer(30, bridge.kill)
+        timeout.start()
+        try:
+            for i in range(72):
+                bridge.stdin.write(large + str(i).encode() + b"}\n")
+                bridge.stdin.flush()
+                assert json.loads(bridge.stdout.readline())["id"] == i
+                if i == 7:
+                    warm = rss_kib()
+            growth = rss_kib() - warm
+            bridge.stdin.close()
+            assert bridge.wait(timeout=5) == 0
+        finally:
+            timeout.cancel()
+        # Sanitizers can quarantine freed allocations, so RSS no longer measures retention.
+        if "-sanitize=" not in os.environ.get("CRA_TEST_SWIFTC_FLAGS", ""):
+            assert growth < 16384, f"bridge grew by {growth} KiB for 32 MiB of already answered requests"
     worker.join(timeout=5)
     assert not worker.is_alive() and not failures, failures
     listener.close()

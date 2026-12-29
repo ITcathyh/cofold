@@ -60,6 +60,49 @@ struct FilterSnapshotPublishTests {
         #expect(parsedExceptions?.count == 2)
     }
 
+    @Test("only a reusable revision checks the rules file")
+    func rulesCheckedOnlyForPossibleReuse() {
+        for (current, failed, expected) in [
+            (nil, nil, FilterSnapshotPublish.Action.write),
+            ("old", nil, .write),
+            ("current", "current", .retry),
+            ("old", "current", .retry),
+            ("current", "old", .reuse),
+        ] {
+            var checks = 0
+            func matches() -> Bool {
+                checks += 1
+                return true
+            }
+            let action = FilterSnapshotPublish.action(revision: "current", currentRevision: current,
+                                                      rulesFileMatches: matches(), failedRevision: failed)
+            #expect(action == expected)
+            #expect(checks == (expected == .reuse ? 1 : 0))
+        }
+    }
+
+    @Test("a large snapshot must match through the last byte, with no trailing data")
+    func largeSnapshotIsCheckedInFull() throws {
+        let dir = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("rules.json")
+        let rules = DesktopNetworkRules.compile(domains: (0..<20_000).map { "ad\($0).example" }, lines: [])
+        let exceptions = DesktopNetworkRules.siteExceptions(for: ["news.example"], after: 0)
+        func publish() throws -> FilterSnapshotPublish.Result {
+            try FilterSnapshotPublish.writeIfNeeded(rules: rules, siteExceptions: exceptions, in: dir, sha256: Self.sha256)
+        }
+        let initial = try publish()
+        let good = try Data(contentsOf: url)
+        #expect(try publish().action == .reuse)
+        for index in [0, good.count / 2, good.count - 1, good.count] {
+            var damaged = good
+            if index == good.count { damaged.append(0) } else { damaged[index] ^= 1 }
+            try damaged.write(to: url)
+            #expect(try publish() == .init(revision: initial.revision, action: .write))
+            #expect(try Data(contentsOf: url) == good)
+        }
+    }
+
     @Test("unchanged publish writes nothing when rules.json exists and revision has not failed")
     func unchangedPublishWritesNothing() throws {
         let dir = try Self.makeTempDir()

@@ -916,11 +916,26 @@ extension MainWindowController {
     /// on every assignment, equal or not, and every sidebar row reads some of these, so each
     /// one is assigned only when it changed.
     func syncSidebarUI() {
-        let loaded = Set(app.mainWindows.flatMap { $0.browsers.runtimes.keys })
-        let awake = Set(app.mainWindows.flatMap { $0.browsers.runtimes.filter { !$0.value.discarded }.keys })
-        let capturing = Set(app.mainWindows.flatMap { $0.browsers.runtimes.filter { $0.value.browser.isCapturingMedia }.keys })
-        let audible = Set(app.mainWindows.flatMap { $0.browsers.runtimes.filter { $0.value.isAudible }.keys })
-        let soundPlaying = Set(app.mainWindows.flatMap { $0.browsers.runtimes.filter { $0.value.soundPlaying }.keys })
+        // Visit each page once. Size the two common sets up front and collect only the IDs with media
+        // before building those sets, so quiet windows allocate nothing for them.
+        let count = app.mainWindows.reduce(0) { $0 + $1.browsers.runtimes.count }
+        var loaded = Set<UUID>(minimumCapacity: count)
+        var awake = Set<UUID>(minimumCapacity: count)
+        var capturingIDs: [UUID] = []
+        var audibleIDs: [UUID] = []
+        var soundPlayingIDs: [UUID] = []
+        for window in app.mainWindows {
+            for (id, rt) in window.browsers.runtimes {
+                loaded.insert(id)
+                if !rt.discarded { awake.insert(id) }
+                if rt.browser.isCapturingMedia { capturingIDs.append(id) }
+                if rt.isAudible { audibleIDs.append(id) }
+                if rt.soundPlaying { soundPlayingIDs.append(id) }
+            }
+        }
+        let capturing = Set(capturingIDs)
+        let audible = Set(audibleIDs)
+        let soundPlaying = Set(soundPlayingIDs)
         // Every window lists the same live pages: a page that sleeps, closes or loads here changes the rows of a closed
         // folder in the others too, which ⌘1…⌘9 and Next Tab already follow (store.hasPage, #1031), and a call or a sound
         // that starts or stops here changes the recording dot, the speaker and the notes on its row there. This window
@@ -958,11 +973,11 @@ extension MainWindowController {
     /// comes to as far along as that tab's load; a check is due when the shown pill is to widen.
     func syncLoadingBar() {
         let now = app.composition.clock.now
-        var next: [UUID: LoadingIndicator.Clock] = [:]
+        var next = [UUID: LoadingIndicator.Clock](minimumCapacity: loadingClocks.count)
         var shown: LoadingIndicator.Clock.Update?
-        for (id, rt) in browsers.runtimes {
+        for (id, rt) in browsers.runtimes where rt.browser.showsPageLoading {
             var c = loadingClocks[id] ?? LoadingIndicator.Clock()
-            let u = c.update(isLoading: rt.browser.showsPageLoading, now: now)
+            let u = c.update(isLoading: true, now: now)
             next[id] = c
             if id == browsers.visibleTabID { shown = u }
         }

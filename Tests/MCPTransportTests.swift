@@ -121,6 +121,7 @@ enum MCPTransportTests {
         try serverVersionChecks()
         try MainActor.assumeIsolated {
             channelYieldsDuringBurstTests()
+            channelYieldsDuringLongLineTests()
             channelRetainsRequestsAcrossReadsTests()
             channelIdleConnectionTests()
             channelBlockedWritesWaitForReadinessTests()
@@ -563,6 +564,35 @@ enum MCPTransportTests {
         harness.pump { disconnects > 0 && atMarker > 0 }
         precondition(atMarker < ids.count, "the main queue should get a turn before the burst ends")
         precondition(received == ids && ends == 1 && disconnects == 1)
+    }
+
+    /// A single long line can keep the socket readable without completing any more messages.
+    @MainActor
+    static func channelYieldsDuringLongLineTests() {
+        let harness = SocketHarness()
+        let batch = Data("1\n{\"id\":2,\"text\":\"".utf8) + Data(repeating: 120, count: MCPProtocol.messageLimit)
+            + Data("\"}\n3\n".utf8)
+        var size = Int32(batch.count)
+        let length = socklen_t(MemoryLayout.size(ofValue: size))
+        precondition(setsockopt(harness.clientFD, SOL_SOCKET, SO_SNDBUF, &size, length) == 0)
+        precondition(setsockopt(harness.serverFD, SOL_SOCKET, SO_RCVBUF, &size, length) == 0)
+        precondition(writeSome(batch, from: 0, to: harness.clientFD) == batch.count)
+        harness.closeWrite()
+
+        var received: [Int] = [], atMarker: [Int] = [], disconnected = false
+        let channel = MCPClientChannel(fd: harness.serverFD) { channel, _, parsed in
+            received.append(parsed as! Int)
+            if received.count == 1 {
+                DispatchQueue.main.async { atMarker = received }
+            }
+            channel.completeRequest(jsonOK(id: parsed!, value: true))
+        } onDisconnected: { disconnected = true }
+        channel.start()
+        harness.pump { disconnected && !atMarker.isEmpty }
+        precondition(atMarker == [1], "the main queue should get a turn while reading a long line")
+        precondition(received == [1, 3])
+        let replies = harness.takeReceived()
+        precondition(replies.map { $0["id"] as? Int } == [1, 2, 3] && replies[1]["error"] != nil)
     }
 
     @MainActor

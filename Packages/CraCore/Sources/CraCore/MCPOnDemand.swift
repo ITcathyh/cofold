@@ -153,13 +153,16 @@ public final class MCPOnDemand {
         return (rewritten, true)
     }
 
+    private nonisolated static let resultPrefix = try? NSRegularExpression(
+        pattern: #"^\{"id":(-?\d{1,15}|"[^"\\]{0,200}"),"jsonrpc":"2\.0","result":"#)
+
     /// The id a line from Cra answers, in the form replayAnswers holds; nil for a line that answers no request.
     public nonisolated static func answerID(_ line: Data) -> String? {
         // Cra's own results start with their id: found without reading the rest, which may be a 1 MB screenshot.
         let head = String(decoding: line.prefix(MCPLines.kept), as: UTF8.self)
-        if let start = head.range(of: #"^\{"id":(-?\d{1,15}|"[^"\\]{0,200}"),"jsonrpc":"2\.0","result":"#, options: .regularExpression),
-           let end = head[start].range(of: #","jsonrpc":"#) {
-            return String(head[start][..<end.lowerBound].dropFirst(#"{"id":"#.count))
+        if let match = resultPrefix?.firstMatch(in: head, range: NSRange(head.startIndex..., in: head)),
+           let id = Range(match.range(at: 1), in: head) {
+            return String(head[id])
         }
         guard let reply = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any], reply["method"] == nil,
               let id = reply["id"], !(id is NSNull) else { return nil }

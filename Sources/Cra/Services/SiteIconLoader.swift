@@ -81,12 +81,12 @@ final class SiteIconLoader {
     /// the local network.
     private nonisolated static func firstIcon(at origin: URL, session: URLSession) async -> Data? {
         let page: (data: Data, url: URL)?
-        do { page = try await get(origin, for: origin, limit: pageLimit, session: session) } catch { return nil }
+        do { page = try await get(origin, for: origin, icon: false, session: session) } catch { return nil }
         let html = page.map { String(decoding: $0.data.prefix(pageLimit), as: UTF8.self) } ?? ""
         let candidates = SiteIcon.candidates(html: html, base: page?.url ?? origin).filter { SiteIcon.mayFetch($0, for: origin) }
         for url in candidates.prefix(candidateLimit) {
             guard !Task.isCancelled else { return nil }
-            guard let data = try? await get(url, for: origin, limit: iconLimit, session: session)?.data, data.count <= iconLimit,
+            guard let data = try? await get(url, for: origin, icon: true, session: session)?.data, data.count <= iconLimit,
                   isIcon(data), let png = FaviconCache.png(data) else { continue }
             return png
         }
@@ -101,16 +101,16 @@ final class SiteIconLoader {
         return SiteIcon.isIcon(imageType: type as String?, data: data)
     }
 
-    /// A 2xx response's body, cut off past `limit` bytes, and the address it came from after redirects;
+    /// A 2xx response's body, cut off past the page or icon limit, and the address it came from after redirects;
     /// nil for another status or a redirect `origin`'s site may not follow. Throws when the site can't be
     /// reached or `url` may not be fetched.
-    private nonisolated static func get(_ url: URL, for origin: URL, limit: Int, session: URLSession) async throws -> (data: Data, url: URL)? {
+    private nonisolated static func get(_ url: URL, for origin: URL, icon: Bool, session: URLSession) async throws -> (data: Data, url: URL)? {
         guard SiteIcon.mayFetch(url, for: origin) else { throw URLError(.cancelled) }
         let reachable = await withCheckedContinuation { done in
             DispatchQueue.global(qos: .utility).async { done.resume(returning: mayConnect(url, for: origin)) }
         }
         guard reachable else { throw URLError(.cancelled) }
-        let body = Body(origin: origin, limit: limit)
+        let body = Body(origin: origin, icon: icon)
         let task = session.dataTask(with: url)
         task.delegate = body
         return try await withTaskCancellationHandler {
@@ -146,15 +146,17 @@ final class SiteIconLoader {
     /// and a redirect is followed only where `origin`'s site may fetch.
     private final class Body: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         private let origin: URL
+        private let icon: Bool
         private let limit: Int
         private let lock = NSLock()
         private var data = Data()
         private var full = false
         private var done: CheckedContinuation<(data: Data, url: URL)?, Error>?
 
-        init(origin: URL, limit: Int) {
+        init(origin: URL, icon: Bool) {
             self.origin = origin
-            self.limit = limit
+            self.icon = icon
+            limit = icon ? SiteIconLoader.iconLimit : SiteIconLoader.pageLimit
         }
 
         func start(_ task: URLSessionDataTask, _ done: CheckedContinuation<(data: Data, url: URL)?, Error>) {
@@ -170,9 +172,25 @@ final class SiteIconLoader {
             DispatchQueue.global(qos: .utility).async { completionHandler(SiteIconLoader.mayConnect(to, for: origin) ? request : nil) }
         }
 
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+            // A page prefix is useful even when oversized. A page's network error also stops the whole fetch.
+            guard icon, let http = response as? HTTPURLResponse else { completionHandler(.allow); return }
+            // Leave cacheable errors to URLSession. The same icon URL can appear more than once.
+            let uncachedError = !(200..<300).contains(http.statusCode)
+                && http.value(forHTTPHeaderField: "Cache-Control")?.lowercased() == "no-store"
+            let oversized = http.expectedContentLength > Int64(limit)
+                && http.value(forHTTPHeaderField: "Content-Encoding") == nil
+                && http.value(forHTTPHeaderField: "Transfer-Encoding") == nil
+                && http.value(forHTTPHeaderField: "Content-Length").flatMap(Int64.init) == http.expectedContentLength
+            completionHandler(uncachedError || oversized ? .cancel : .allow)
+        }
+
         func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive chunk: Data) {
             let over = lock.withLock {
-                data.append(chunk)
+                guard !full else { return false }
+                // One extra byte distinguishes an oversized icon from an exact fit.
+                data.append(chunk.prefix(limit + 1 - data.count))
                 full = data.count > limit
                 return full
             }

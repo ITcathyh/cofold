@@ -3,6 +3,17 @@ import Foundation
 import Testing
 
 struct TypedURLTests {
+    @Test func undottedInputKeepsLocalPathsHostsAndSchemes() {
+        #expect(!TypedURL.looksLikeURL(String(repeating: "开发", count: 50_000)))
+        for text in ["localhost", " localhost?x ", "localhost#top", "~/Downloads", "about:blank", "go/", "文档.测试", "go\u{301}/"] {
+            #expect(TypedURL.looksLikeURL(text), "\(text)")
+        }
+        #expect(!TypedURL.looksLikeURL("go/\u{301}", typedHosts: ["go"]))
+        #expect(!TypedURL.looksLikeURL("localhosts"))
+        #expect(!TypedURL.looksLikeURL("go/docs"))
+        #expect(TypedURL.looksLikeURL("go/docs", typedHosts: ["go"]))
+    }
+
     @Test(.bug("https://github.com/crabrowser/cra/issues/1191"), arguments: [
         ("example.com:8443", "https://example.com:8443"),
         ("localtest.me:8765/path", "https://localtest.me:8765/path"),

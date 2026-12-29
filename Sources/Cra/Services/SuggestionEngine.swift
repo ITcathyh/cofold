@@ -1071,7 +1071,7 @@ final class SuggestionEngine {
         var cutoff = -Double.infinity
         var comparableCache: [String: String] = [:]
         var hits: [Int] = []
-        let canComplete = !q.contains(" ") && (!Self.looksLikeURL(q) || !q.contains("/"))
+        let canComplete = !q.contains(" ") && (!q.contains("/") || !Self.looksLikeURL(q))
         let firstChar = q.count == 1
         var bestCompletion: (index: Int, score: Double, loose: Bool)?
         func visit(_ n: Int) {
@@ -1125,7 +1125,7 @@ final class SuggestionEngine {
         var top = CommandBarRanking.TopScored<(index: Int, score: Double, loose: Bool)>(capacity: capacity)
         var cutoff = -Double.infinity
         var hits: [Int] = []
-        let canComplete = !q.contains(" ") && (!Self.looksLikeURL(q) || !q.contains("/"))
+        let canComplete = !q.contains(" ") && (!q.contains("/") || !Self.looksLikeURL(q))
         let firstChar = q.count == 1
         var bestCompletion: (index: Int, score: Double, loose: Bool)?
         func visit(_ n: Int) {
@@ -1298,11 +1298,12 @@ final class SuggestionEngine {
                             store.ranking.commandUsage[id] ?? 0))
             }
         }
+        let namesSpace = CommandBarRanking.spaceMatcher(for: q)
         for space in incognito ? [] : store.orderedSpaces {
             // Arc's "Focus on <space>", the space in a pill (CommandBarSpaceRow).
             let title = CommandBarSpaceRow.title(space: space.title)
             // Typed words that start the name's words ("lo s", LONG SPACE NEME) find the row as a word of its title does.
-            let s = max(nameScore(title, triggers: [space.title.lowercased()]), CommandBarRanking.namesSpace(q, name: space.title) ? 68 : 0)
+            let s = max(nameScore(title, triggers: [space.title.lowercased()]), namesSpace(space.title) ? 68 : 0)
             if s > 0 && space.id != (spaceShown ?? store.focusedSpaceID) {
                 var row = Suggestion(id: "space:\(space.id)", kind: .switchSpace(space.id), title: title,
                                      subtitle: L10n.tr("Space"), url: nil, faviconKey: nil, symbol: nil, trailing: nil, score: s)
@@ -1424,7 +1425,10 @@ final class SuggestionEngine {
             s.spaceID = sid
             s.subtitle = [spaceName, store.isPinned(id) ? L10n.tr("Pinned") : "", Self.humanURL(s.url ?? "")].filter { !$0.isEmpty }.joined(separator: " · ")
         case .archived(let id) where s.id.hasPrefix("arch:"):
-            guard let entry = store.archive.first(where: { $0.id == id }) else { break }
+            // Search by index so looking up an old tab doesn't copy each ArchivedItem on the way.
+            let archive = store.archive
+            guard let index = archive.indices.first(where: { archive[$0].item.id == id }) else { break }
+            let entry = archive[index]
             let spaceName = entry.sourceSpaceID.flatMap { store.space($0) }.flatMap { $0.profileID == barProfile ? $0.title : nil } ?? ""
             s.spaceID = spaceName.isEmpty ? nil : entry.sourceSpaceID
             s.subtitle = [L10n.tr("Archived \(Self.relative(entry.archivedAt))"), spaceName, Self.humanURL(s.url ?? "")].filter { !$0.isEmpty }.joined(separator: " · ")
@@ -1455,7 +1459,7 @@ final class SuggestionEngine {
     /// visited page's, made here if dedupe kept another row for it (an archived tab: Return opens the
     /// page, as Arc's does). nil when nothing on a matching site was typed.
     private func typedCompletion(_ q: String, index: SearchIndex, items: inout [Suggestion]) -> (text: String, candidateID: String)? {
-        guard !Self.looksLikeURL(q) || !q.contains("/") else { return nil }
+        guard !q.contains("/") || !Self.looksLikeURL(q) else { return nil }
         guard !index.typedPages.isEmpty, let lead = TypedCompletion.lead(for: q, pages: index.typedPages) else { return nil }
         let page = CommandBarDedupe.comparableURL(lead.url)
         func on(_ s: Suggestion) -> Bool {
@@ -1474,7 +1478,7 @@ final class SuggestionEngine {
     }
 
     private func inlineCompletion(_ q: String, candidates: [Suggestion]) -> (text: String, candidateID: String)? {
-        guard !q.isEmpty, !q.contains(" "), !Self.looksLikeURL(q) || !q.contains("/") else { return nil }
+        guard !q.isEmpty, !q.contains(" "), !q.contains("/") || !Self.looksLikeURL(q) else { return nil }
         let firstCharacter = q.count == 1
         func completion(_ c: Suggestion) -> String? {
             // A single letter recalls a known site (a tab, an archived tab, a visited page), never a preset the user

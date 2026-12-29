@@ -56,21 +56,44 @@ public enum FilterSnapshotPublish {
         return UUID(uuid: uuid).uuidString
     }
 
+    private static func snapshotPrefix(_ revision: String) -> Data {
+        Data("{\"revision\":\"\(revision)\",".utf8)
+    }
+
     /// Splices `"revision":"<UUID>"` into the already-encoded payload JSON object without a second encode pass.
     public static func snapshotData(revision: String, payloadData: Data) -> Data {
-        var data = Data("{\"revision\":\"\(revision)\",".utf8)
+        var data = snapshotPrefix(revision)
         data.append(payloadData.dropFirst())
         return data
+    }
+
+    /// Check one open file against the encoded parts without joining them or loading a second copy.
+    public static func fileMatches(_ url: URL, contents parts: Data...) -> Bool {
+        guard let file = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? file.close() }
+        let size = parts.reduce(0) { $0 + $1.count }
+        var info = stat()
+        guard fstat(file.fileDescriptor, &info) == 0, info.st_size == size else { return false }
+        for part in parts {
+            var offset = part.startIndex
+            while offset < part.endIndex {
+                let count = min(256 << 10, part.endIndex - offset)
+                guard let chunk = try? autoreleasepool(invoking: { try file.read(upToCount: count) }),
+                      !chunk.isEmpty, chunk == part[offset..<(offset + chunk.count)] else { return false }
+                offset += chunk.count
+            }
+        }
+        return fstat(file.fileDescriptor, &info) == 0 && info.st_size == size
     }
 
     public static func action(
         revision: String,
         currentRevision: String?,
-        rulesFileMatches: Bool,
+        rulesFileMatches: @autoclosure () -> Bool,
         failedRevision: String?
     ) -> Action {
         if failedRevision == revision { return .retry }
-        if currentRevision == revision, rulesFileMatches { return .reuse }
+        if currentRevision == revision, rulesFileMatches() { return .reuse }
         return .write
     }
 
@@ -94,7 +117,6 @@ public enum FilterSnapshotPublish {
     ) throws -> Result {
         let payloadData = try encodePayload(rules: rules, siteExceptions: siteExceptions)
         let revision = revision(for: payloadData, sha256: sha256)
-        let snapshot = snapshotData(revision: revision, payloadData: payloadData)
         let rulesURL = directory.appendingPathComponent("rules.json")
         let revisionURL = directory.appendingPathComponent("revision.json")
         let failedURL = directory.appendingPathComponent("failed")
@@ -105,15 +127,14 @@ public enum FilterSnapshotPublish {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         // The file's own bytes, not only that it is there: a write cut short or a damaged file would
         // otherwise fail in the worker at every launch and never be written again.
-        let rulesMatch = (try? Data(contentsOf: rulesURL)) == snapshot
-
         let decided = action(
             revision: revision,
             currentRevision: currentRevision,
-            rulesFileMatches: rulesMatch,
+            rulesFileMatches: fileMatches(rulesURL, contents: snapshotPrefix(revision), payloadData.dropFirst()),
             failedRevision: failedRevision
         )
         guard decided != .reuse else { return Result(revision: revision, action: .reuse) }
+        let snapshot = snapshotData(revision: revision, payloadData: payloadData)
         for marker in ["failed", "applied", "applied-mode"] {
             try? FileManager.default.removeItem(at: directory.appendingPathComponent(marker))
         }

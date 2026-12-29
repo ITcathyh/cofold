@@ -747,7 +747,7 @@ enum MCPConnection {
                         continue
                     }
                     if refusal != nil, call != nil { break }
-                    link.received(line)
+                    autoreleasepool { link.received(line) }
                     // The agent is gone.
                     guard toAgent(line) else { exit(0) }
                 }
@@ -793,8 +793,7 @@ enum MCPConnection {
                 link = opened
             }
             var pendingInitInjection = replOnly
-            let reader = Reader()
-            while let piece = reader.piece(STDIN_FILENO) {
+            func handle(_ piece: MCPLines.Piece) {
                 switch piece {
                 case .line(let rawLine):
                     let line: Data
@@ -809,10 +808,10 @@ enum MCPConnection {
                         switch open.send(line) {
                         case .sent:
                             MainActor.assumeIsolated { handshake.passed(line) }
-                            continue
+                            return
                         case .closedHandled:
                             closeLink(open)
-                            continue
+                            return
                         case .closedUnhandled:
                             // Cra closed: from here on this is a bridge without one.
                             closeLink(open)
@@ -828,11 +827,11 @@ enum MCPConnection {
                             try checkPeer(fd)
                         } catch is AgentsOff {
                             if let answer = MCPOnDemand.failedCall(line, message: MCPAgentLaunch.agentsOffMessage) { toAgent(answer) }
-                            continue
+                            return
                         } catch {
                             let message = "Cra didn't open, so the tool didn't run: \(error.localizedDescription)"
                             if let answer = MCPOnDemand.failedCall(line, message: message) { toAgent(answer) }
-                            continue
+                            return
                         }
                         let opened = Link(fd, path: path)
                         forward(opened, replayAnswers: replayAnswers, call: line, again: closedAt != nil)
@@ -852,6 +851,11 @@ enum MCPConnection {
                     // Answered here and not sent: the agent's other calls go on (MCPLines).
                     toAgent(MCPProtocol.oversizeReply(head: head, tail: tail))
                 }
+            }
+            // Neither bridge thread returns to a run loop. Drain temporary JSON objects per message.
+            let reader = Reader()
+            while let piece = reader.piece(STDIN_FILENO) {
+                autoreleasepool { handle(piece) }
             }
             // The agent is gone. A connected Cra still answers what it has; the bridge ends when it has drained and closed.
             if let link {

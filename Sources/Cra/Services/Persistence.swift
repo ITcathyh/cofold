@@ -298,6 +298,17 @@ final class JSONStore<T: Codable>: @unchecked Sendable {
 
     /// Eager variant of `saveWithin(_:make:)`: updates the pending payload without pushing back an earlier deadline.
     func saveWithin(_ window: TimeInterval, _ value: T) {
+        // Scroll updates can share the timer too. A cancelled timer stays queued until its deadline.
+        let requested = DispatchTime.now() + window
+        lock.lock()
+        if case .eager(let work, let old)? = pending, let due = pendingDue, due <= requested {
+            pending = .eager(work: work, value: value)
+            pendingDelay = min(pendingDelay ?? window, window)
+            lock.unlock()
+            withExtendedLifetime(old) {} // Release the previous snapshot outside the lock.
+            return
+        }
+        lock.unlock()
         schedule(on: persistenceQueue, delay: window, keepEarlierDue: true) { .eager(work: $0, value: value) }
     }
 
@@ -352,6 +363,14 @@ final class JSONStore<T: Codable>: @unchecked Sendable {
     func saveNow(_ value: T) -> Bool {
         cancelPending()
         return persistenceQueue.sync { write(value) }
+    }
+
+    /// Wait for the background write before checking that its file is still there and unchanged.
+    var latestSnapshotIsSaved: Bool {
+        persistenceQueue.sync {
+            guard let written else { return false }
+            return FileStamp(url) == written.stamp
+        }
     }
 
     /// A caller tracking mutations can avoid encoding an unchanged, already saved value even after relaunch.
@@ -419,22 +438,17 @@ final class JSONStore<T: Codable>: @unchecked Sendable {
         let tmp = dir.appendingPathComponent(".\(url.lastPathComponent).tmp-\(UUID().uuidString)")
         let bakTmp = dir.appendingPathComponent(".\(url.lastPathComponent).bak.tmp-\(UUID().uuidString)")
         try data.write(to: tmp)
-        var createdBakTmp = false
-        defer {
-            try? fm.removeItem(at: tmp)
-            if createdBakTmp { try? fm.removeItem(at: bakTmp) }
-        }
+        defer { unlink(tmp.path) }
         if exists {
-            if link(url.path, bakTmp.path) == 0 {
-                createdBakTmp = true
-            } else {
+            if link(url.path, bakTmp.path) != 0 {
                 try fm.copyItem(at: url, to: bakTmp)
-                createdBakTmp = true
             }
+            // Retrying after an interrupted save can leave both names on the same inode.
+            // In that case rename succeeds without removing the temporary link.
+            defer { unlink(bakTmp.path) }
             guard rename(bakTmp.path, bak.path) == 0 else {
                 throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
             }
-            createdBakTmp = false
             try afterBackup?()
         }
         guard rename(tmp.path, url.path) == 0 else {

@@ -143,11 +143,19 @@ public enum CommandBarRanking {
     /// "lo spac ne", LONG SPACE NEME), past Arc. The match starts at the name's first word: a word from inside the name
     /// ("proj", Side Projects; "space", LONG SPACE NEME) would take Return from a search that shares a word with the space.
     public static func namesSpace(_ q: String, name: String) -> Bool {
-        let q = q.lowercased(), name = name.lowercased()
-        if name.hasPrefix(q) { return true }
-        let typed = CommandBarScore.Query(q).tokens.map(\.text)
-        let words = CommandBarScore.Key(title: name, url: "", host: "").words
-        return typed.count <= words.count && zip(typed, words).allSatisfy { $1.hasPrefix($0) }
+        spaceMatcher(for: q)(name)
+    }
+
+    /// Prepare the typed words once for all the spaces in the command bar.
+    public static func spaceMatcher(for query: String) -> (String) -> Bool {
+        let q = query.lowercased()
+        let typed = q.split(separator: " ")
+        return { title in
+            let name = title.lowercased()
+            if name.hasPrefix(q) { return true }
+            let words = name.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+            return typed.count <= words.count && zip(typed, words).allSatisfy { $1.hasPrefix($0) }
+        }
     }
 
     /// Letters typed before a command whose name they start is lifted over the pages (`namedCommand`): two letters start

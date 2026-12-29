@@ -13598,11 +13598,23 @@ enum StoreTests {
         expect(last == nil, "flushing a lazy save releases its captured snapshot")
         expect(store.load(or: { Snapshot() }).version == 2, "the last snapshot still reaches disk")
 
+        do {
+            let a = Snapshot(), b = Snapshot()
+            first = a
+            last = b
+            b.version = 3
+            store.saveWithin(60, a)
+            store.saveWithin(60, b)
+        }
+        expect(first == nil && last != nil, "only the newest value waits for the shared timer")
+        store.flush()
+        expect(last == nil && store.load(or: { Snapshot() }).version == 3, "flushing writes and releases the newest value")
+
         var owner: Snapshot? = Snapshot()
         store.save(delay: 60) { [weak owner] in owner }
         owner = nil
         store.flush()
-        expect(store.load(or: { Snapshot() }).version == 2, "a discarded owner leaves the last good file alone")
+        expect(store.load(or: { Snapshot() }).version == 3, "a discarded owner leaves the last good file alone")
     }
 
     /// `saveWithin`: changes that keep coming join the wait the first one started, and never put the write off.
@@ -14090,7 +14102,37 @@ enum StoreTests {
         expect(Set(savedFiles) == expected.subtracting(["archive.json", "history.json"]) && encodes == 4,
                "quitting without changes leaves the loaded archive and history alone (\(savedFiles), \(encodes) encodes)")
         unchanged.saveAll()
-        expect(encodes == 8, "the final shutdown snapshot also skips both large encodes")
+        expect(encodes == 7, "the final shutdown snapshot skips the unchanged sidebar, archive and history (\(encodes) encodes)")
+
+        let sidebar = JSONStore<SidebarDocument>("sidebar.json")
+        let tab = unchanged.createTab(url: "https://quit.example/", select: false)
+        unchanged.flushSavesAsync()
+        waitForPersistenceWrites()
+        encodes = 0
+        unchanged.saveAll()
+        expect(encodes == 3, "quitting reuses a completed background sidebar save (\(encodes) encodes)")
+        unchanged.rename(tab.id, to: "Edited")
+        unchanged.saveAll()
+        expect(sidebar.load(or: SidebarDocument.fresh).items.first { $0.id == tab.id }?.title == "Edited",
+               "a tab edited after the snapshot is saved")
+        unchanged.renameProfile(nil, to: "Personal profile")
+        unchanged.saveAll()
+        expect(sidebar.load(or: SidebarDocument.fresh).defaultProfileName == "Personal profile",
+               "a profile change alone invalidates the sidebar snapshot")
+        var space = unchanged.orderedSpaces[0]
+        space.title = "Café"
+        unchanged.updateSpace(space)
+        unchanged.saveAll()
+        space.title = "Cafe\u{301}"
+        unchanged.updateSpace(space)
+        unchanged.saveAll()
+        let savedTitle = sidebar.load(or: SidebarDocument.fresh).spaces.first?.title
+        expect(savedTitle?.utf8.elementsEqual(space.title.utf8) == true,
+               "an explicit edit reaches disk even when Swift considers the spelling equivalent")
+        try! FileManager.default.removeItem(at: sidebar.url)
+        unchanged.saveAll()
+        expect(sidebar.load(or: SidebarDocument.fresh).defaultProfileName == "Personal profile",
+               "quitting repairs a missing sidebar even without new edits")
 
         let edited = AppComposition(clock: ManualScheduler()).store
         let url = "https://changed-before-quit.example/"
@@ -14237,6 +14279,11 @@ enum StoreTests {
             $0.hasPrefix(".\(name).tmp-") || $0.hasPrefix(".\(name).bak.tmp-")
         } ?? []
         expect(leftovers.isEmpty, "temp files are cleaned up after aborted replace (\(leftovers))")
+        expect(store.saveNow(["version": "new"]), "retry after an interrupted backup succeeds")
+        expect((try? Data(contentsOf: bakURL)) == oldData, "retry keeps the complete old document")
+        expect(store.saveNow(["version": "next"]), "the next save rotates the backup")
+        let remaining = try! fm.contentsOfDirectory(atPath: dir.path)
+        expect(!remaining.contains { $0.hasPrefix(".\(name).bak.tmp-") }, "retry leaves no hidden link retaining the old backup")
     }
 
     private static func jsonStoreShortBurstCollapsesAndLongDelayKeepsEarlierDeadline() {

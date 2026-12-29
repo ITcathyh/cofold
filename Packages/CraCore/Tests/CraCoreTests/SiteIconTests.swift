@@ -16,6 +16,14 @@ struct SiteIconTests {
         ])
     }
 
+    @Test func repeatedAttributesKeepTheOrderOfEquallySizedIcons() {
+        let html = """
+        <LINK REL="shortcut icon" href="/first.png" sizes='32x32'><link rel=stylesheet href=/style.css>
+        <link rel=icon href="/second.png" sizes=32x32><link rel=icon type='image/svg+xml' href=/vector sizes=128x128>
+        """
+        #expect(SiteIcon.candidates(html: html, base: Self.base).map(\.path) == ["/first.png", "/second.png", "/vector", "/favicon.ico"])
+    }
+
     @Test func aPageWithoutIconsHasFaviconIco() {
         #expect(SiteIcon.candidates(html: "<html></html>", base: Self.base).map(\.absoluteString) == ["https://arc.net/favicon.ico"])
     }

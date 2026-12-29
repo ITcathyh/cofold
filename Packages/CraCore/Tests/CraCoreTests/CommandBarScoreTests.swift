@@ -54,6 +54,22 @@ struct CommandBarScoreTests {
         }
     }
 
+    @Test func hanAndASCIIKeepWordBoundariesAndCharacterScores() {
+        let titles = ["开发docs文档-文档2", "doc文档 docs 开发", "文a档b开c", "资料;豈 一\u{9fff}",
+                      "文档\u{E0100}１２", "文档 e\u{301}👨\u{200D}👩", "开发，文档"]
+        for title in titles {
+            let row = key(title, "site.example/guide…", "site.example")
+            for q in ["文", "文档", "docs", "档2", "档-", "开发", "文档2", "abc", "文档开", "开发 guide", "文档 不存在",
+                      "文档  docs", "文档\u{E0100}", "１２", "é", "👨", "…", "\u{37e}", "\u{f900}", "一\u{9fff}"] {
+                let query = CommandBarScore.Query(q)
+                let score = CommandBarScore.stringScore(q, row)
+                #expect(CommandBarScore.score(query, row) == score, "\(q) in \(title)")
+                let full = query.tokens.count > 1 && score < 30 ? 0 : score
+                #expect(CommandBarScore.score(query, row, requireAllWords: true) == full, "\(q) in \(title)")
+            }
+        }
+    }
+
     @Test func historyAndArchiveCanDropOnlyPartialWordMatches() {
         let scorePage: (CommandBarScore.Query, CommandBarScore.Key) -> Double = CommandBarScore.score
         let rows = [
@@ -114,8 +130,13 @@ struct CommandBarScoreTests {
         #expect(CommandBarScore.score(page, row) == 0)
         #expect(CommandBarScore.score(page + "\n" + page, key(page + "\n" + page, "", "")) == 0)
         #expect(CommandBarScore.score(String(page.prefix(CommandBarScore.maxQueryBytes)), row) > 0)
-        // Text past the limit still has its words: no space is named by a page of text.
+        let pasted = String(repeating: "开发", count: 1_000)
+        let query = CommandBarScore.Query(pasted)
+        #expect(query.text == pasted && query.tokens.isEmpty && query.bytes.isEmpty)
+        #expect(CommandBarScore.score(query, key(pasted, "", "")) == 0)
+        // Space names use the original words independently of the scoring limit.
         #expect(!CommandBarRanking.namesSpace(page, name: "Work"))
+        #expect(CommandBarRanking.namesSpace(pasted + "  工", name: pasted + "-工具"))
     }
 
     @Test func canNarrowPreservesEveryMatch() {
