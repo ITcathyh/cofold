@@ -21,9 +21,16 @@ The repository is kept in `/data00/home/huangyuhang.edu/cra-android-202612301244
 ```sh
 cd /data00/home/huangyuhang.edu/cra-android-20261230124431/android
 export JAVA_HOME=/data00/home/huangyuhang.edu/opt/jdk-17.0.20.1+1
-export ANDROID_HOME=/data00/home/huangyuhang.edu/android-sdk
+export ANDROID_HOME=/data00/home/huangyuhang.edu/.cache/pairfob-android-toolchain/sdk
 ./gradlew test
 ./gradlew assembleDebug
+
+cd ..
+scripts/android-e2e.sh
 ```
+
+The E2E script starts a local fixture server, installs the APK on the selected
+ADB device and drives the real UI through the same address field, tab switcher,
+Spaces, private-tab, download, navigation, history and export paths a user uses.
 
 The app package is `dk.kildahl.cra.android`. The first Android release deliberately has no account, sync service or analytics SDK. A future device-to-Mac sync can be added behind a local export/import contract once the Android data model has settled.

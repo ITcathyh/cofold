@@ -40,22 +40,37 @@ import android.widget.Toast
 import java.io.ByteArrayInputStream
 
 class MainActivity : Activity() {
+    private companion object {
+        const val filePickerRequestCode = 2001
+        const val importRequestCode = 2002
+        const val exportRequestCode = 2003
+        const val webPermissionRequestCode = 2005
+    }
     private lateinit var store: BrowserStore
+    private lateinit var preferences: AppPreferences
     private lateinit var root: FrameLayout
     private lateinit var webHost: FrameLayout
     private lateinit var homeSurface: View
+    private lateinit var topBar: View
+    private lateinit var bottomBar: View
     private lateinit var address: EditText
     private lateinit var tabButton: TextView
     private lateinit var menuButton: TextView
+    private lateinit var backButton: TextView
+    private lateinit var forwardButton: TextView
     private var tabOverlay: View? = null
     private var currentWebView: WebView? = null
     private val webViews = mutableMapOf<String, WebView>()
     private var readerEnabled = false
+    private var pendingFilePicker: android.webkit.ValueCallback<Array<Uri>>? = null
+    private var pendingWebPermission: android.webkit.PermissionRequest? = null
+    private var mobileUserAgent = ""
+    private val desktopUserAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131 Safari/537.36"
 
-    private val background = Color.rgb(247, 245, 242)
-    private val surface = Color.rgb(255, 252, 248)
-    private val ink = Color.rgb(33, 28, 53)
-    private val muted = Color.rgb(119, 111, 131)
+    private var background = Color.rgb(247, 245, 242)
+    private var surface = Color.rgb(255, 252, 248)
+    private var ink = Color.rgb(33, 28, 53)
+    private var muted = Color.rgb(119, 111, 131)
     private val accent = Color.rgb(81, 68, 164)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -65,14 +80,56 @@ class MainActivity : Activity() {
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or
             View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         store = BrowserStore(this)
+        preferences = AppPreferences(this)
+        setAppearance(preferences.darkAppearance)
         buildInterface()
         handleLaunchIntent(intent)
         showSelectedTab()
+        if (!preferences.onboardingShown) showOnboarding()
     }
 
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
         if (intent != null) handleLaunchIntent(intent)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == filePickerRequestCode) {
+            val result = if (resultCode == RESULT_OK && data?.data != null) arrayOf(data.data!!) else null
+            pendingFilePicker?.onReceiveValue(result)
+            pendingFilePicker = null
+        } else if (requestCode == importRequestCode && resultCode == RESULT_OK) {
+            val uri = data?.data ?: return
+            runCatching {
+                contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            }.getOrNull()?.let { contents ->
+                Toast.makeText(this, if (store.importData(contents)) "Data imported" else "Could not import that file", Toast.LENGTH_SHORT).show()
+                showSelectedTab()
+            }
+        } else if (requestCode == exportRequestCode && resultCode == RESULT_OK) {
+            val uri = data?.data ?: return
+            runCatching {
+                contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(store.exportData()) }
+            }.onSuccess {
+                Toast.makeText(this, "Data exported", Toast.LENGTH_SHORT).show()
+            }.onFailure {
+                Toast.makeText(this, "Could not export data", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == webPermissionRequestCode) {
+            val request = pendingWebPermission
+            pendingWebPermission = null
+            if (request != null && grantResults.isNotEmpty() && grantResults.all { it == android.content.pm.PackageManager.PERMISSION_GRANTED }) {
+                showWebPermissionDialog(request)
+            } else {
+                request?.deny()
+            }
+        }
     }
 
     override fun onPause() {
@@ -115,9 +172,12 @@ class MainActivity : Activity() {
         homeSurface = buildHomeSurface()
         root.addView(homeSurface, FrameLayout.LayoutParams(-1, -1))
 
-        root.addView(buildTopBar(), anchoredParams(height = 56, gravity = Gravity.TOP))
-        root.addView(buildBottomBar(), anchoredParams(height = 64, gravity = Gravity.BOTTOM))
+        topBar = buildTopBar()
+        bottomBar = buildBottomBar()
+        root.addView(topBar, anchoredParams(height = 56, gravity = Gravity.TOP))
+        root.addView(bottomBar, anchoredParams(height = 64, gravity = Gravity.BOTTOM))
         applyContentInsets()
+        applyAppearanceToViews()
     }
 
     private fun applyContentInsets() {
@@ -140,6 +200,11 @@ class MainActivity : Activity() {
             setPadding(dp(12), dp(8), dp(12), dp(8))
             setBackgroundColor(this@MainActivity.background)
         }
+        backButton = iconButton("‹", "Back") { currentWebView?.goBack() }
+        forwardButton = iconButton("›", "Forward") { currentWebView?.goForward() }
+        bar.addView(backButton, LinearLayout.LayoutParams(dp(36), -1))
+        bar.addView(forwardButton, LinearLayout.LayoutParams(dp(36), -1))
+
         address = EditText(this).apply {
             setSingleLine(true)
             hint = getString(R.string.search_or_enter_address)
@@ -243,6 +308,7 @@ class MainActivity : Activity() {
             }
         }
         scroll.addView(content)
+        scroll.setBackgroundColor(background)
         return scroll
     }
 
@@ -282,6 +348,7 @@ class MainActivity : Activity() {
             homeSurface.visibility = View.VISIBLE
             address.setText("")
         } else {
+            CookieManager.getInstance().setAcceptCookie(!tab.incognito)
             val view = webViews[tab.id] ?: createWebView(tab).also { webViews[tab.id] = it }
             currentWebView = view
             webHost.addView(view, FrameLayout.LayoutParams(-1, -1))
@@ -291,6 +358,7 @@ class MainActivity : Activity() {
         }
         tabButton.text = store.tabs.size.toString()
         menuButton.text = if (tab.incognito) "◉" else "•••"
+        updateNavigationButtons(currentWebView)
         refreshTabOverlay()
     }
 
@@ -308,7 +376,9 @@ class MainActivity : Activity() {
             allowContentAccess = false
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             safeBrowsingEnabled = true
-            userAgentString = "$userAgentString Cofold/0.1"
+            val defaultAgent = userAgentString
+            mobileUserAgent = if (defaultAgent.contains("Cofold/0.1")) defaultAgent else "$defaultAgent Cofold/0.1"
+            userAgentString = if (preferences.desktopSite) desktopUserAgent else mobileUserAgent
         }
         if (tab.incognito) {
             view.settings.cacheMode = WebSettings.LOAD_NO_CACHE
@@ -325,7 +395,7 @@ class MainActivity : Activity() {
             }
 
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-                return if (AdBlocker.blocks(request.url.toString())) {
+                return if (preferences.blockingEnabled && AdBlocker.blocks(request.url.toString())) {
                     WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
                 } else null
             }
@@ -344,6 +414,17 @@ class MainActivity : Activity() {
                     address.setSelection(address.length())
                 }
                 if (readerEnabled) applyReaderMode(view)
+                updateNavigationButtons(view)
+            }
+
+            override fun onReceivedError(
+                view: WebView,
+                request: WebResourceRequest,
+                error: android.webkit.WebResourceError,
+            ) {
+                if (request.isForMainFrame) {
+                    Toast.makeText(this@MainActivity, "Could not load this page", Toast.LENGTH_SHORT).show()
+                }
             }
 
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
@@ -380,6 +461,56 @@ class MainActivity : Activity() {
                 store.select(childTab.id)
                 showSelectedTab()
                 return true
+            }
+
+            override fun onShowFileChooser(
+                webView: WebView,
+                filePathCallback: android.webkit.ValueCallback<Array<Uri>>,
+                fileChooserParams: FileChooserParams,
+            ): Boolean {
+                pendingFilePicker?.onReceiveValue(null)
+                pendingFilePicker = filePathCallback
+                val intent = fileChooserParams.createIntent().addCategory(Intent.CATEGORY_OPENABLE)
+                return runCatching {
+                    startActivityForResult(intent, filePickerRequestCode)
+                    true
+                }.getOrElse {
+                    pendingFilePicker = null
+                    false
+                }
+            }
+
+            override fun onPermissionRequest(request: android.webkit.PermissionRequest) {
+                runOnUiThread {
+                    val needed = request.resources.mapNotNull {
+                        when (it) {
+                            android.webkit.PermissionRequest.RESOURCE_VIDEO_CAPTURE -> android.Manifest.permission.CAMERA
+                            android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE -> android.Manifest.permission.RECORD_AUDIO
+                            else -> null
+                        }
+                    }.filter { checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED }
+                    if (needed.isNotEmpty() && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+                        pendingWebPermission = request
+                        requestPermissions(needed.toTypedArray(), webPermissionRequestCode)
+                    } else {
+                        showWebPermissionDialog(request)
+                    }
+                }
+            }
+
+            override fun onGeolocationPermissionsShowPrompt(
+                origin: String,
+                callback: android.webkit.GeolocationPermissions.Callback,
+            ) {
+                runOnUiThread {
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Share your location?")
+                        .setMessage(origin)
+                        .setNegativeButton("Deny") { _, _ -> callback.invoke(origin, false, false) }
+                        .setPositiveButton("Allow") { _, _ -> callback.invoke(origin, true, false) }
+                        .setOnCancelListener { callback.invoke(origin, false, false) }
+                        .show()
+                }
             }
         }
         view.setDownloadListener(DownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
@@ -612,29 +743,52 @@ class MainActivity : Activity() {
     }
 
     private fun showSettings() {
-        val values = arrayOf(
-            "Block common trackers",
-            "Use dark appearance",
-            "Clear browsing data",
-        )
-        AlertDialog.Builder(this).setTitle("Settings").setItems(values) { _, which ->
-            when (which) {
-                0 -> Toast.makeText(this, "Local tracker blocking is on", Toast.LENGTH_SHORT).show()
-                1 -> toggleDarkAppearance()
-                2 -> confirmClearData()
-            }
-        }.show()
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(4), dp(24), dp(4))
+        }
+        content.addView(settingSwitch("Block common trackers", preferences.blockingEnabled) { enabled ->
+            preferences.blockingEnabled = enabled
+            Toast.makeText(this, if (enabled) "Tracker blocking on" else "Tracker blocking off", Toast.LENGTH_SHORT).show()
+        })
+        content.addView(settingSwitch("Request desktop pages", preferences.desktopSite) { enabled ->
+            preferences.desktopSite = enabled
+            currentWebView?.settings?.userAgentString = if (enabled) desktopUserAgent else mobileUserAgent
+            currentWebView?.reload()
+        })
+        content.addView(settingSwitch("Dark appearance", preferences.darkAppearance) { enabled ->
+            preferences.darkAppearance = enabled
+            setAppearance(enabled)
+            applyAppearanceToViews()
+            showSelectedTab()
+        })
+        content.addView(textButton("Export browsing data", "Export browsing data") {
+            startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                type = "application/json"
+                putExtra(Intent.EXTRA_TITLE, "cofold-data.json")
+            }, exportRequestCode)
+        }, marginParams(top = 8, height = 48))
+        content.addView(textButton("Import browsing data", "Import browsing data") {
+            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                type = "application/json"
+                addCategory(Intent.CATEGORY_OPENABLE)
+            }, importRequestCode)
+        }, marginParams(top = 4, height = 48))
+        content.addView(textButton("Set as default browser", "Set as default browser") {
+            requestDefaultBrowser()
+        }, marginParams(top = 4, height = 48))
+        content.addView(textButton("Clear browsing data", "Clear browsing data") {
+            confirmClearData()
+        }, marginParams(top = 4, height = 48))
+        AlertDialog.Builder(this).setTitle("Settings").setView(content).setNegativeButton("Done", null).show()
     }
 
     private fun toggleDarkAppearance() {
-        val dark = window.decorView.systemUiVisibility and View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR == 0
-        val nextDark = !dark
-        val color = if (nextDark) Color.rgb(29, 27, 36) else background
-        window.statusBarColor = color
-        window.navigationBarColor = color
-        window.decorView.systemUiVisibility = if (nextDark) 0 else
-            View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
-        Toast.makeText(this, if (nextDark) "Dark appearance on" else "Light appearance on", Toast.LENGTH_SHORT).show()
+        val nextDark = !preferences.darkAppearance
+        preferences.darkAppearance = nextDark
+        setAppearance(nextDark)
+        applyAppearanceToViews()
+        showSelectedTab()
     }
 
     private fun confirmClearData() {
@@ -651,6 +805,100 @@ class MainActivity : Activity() {
 
     private fun showHomeAfterDialog() {
         if (store.selected?.url?.startsWith("about:") == true) showSelectedTab()
+    }
+
+    private fun showOnboarding() {
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(8), dp(24), dp(8))
+        }
+        content.addView(label("Follow links. Keep your place.", 18f, ink))
+        content.addView(label("Cofold keeps your tabs grouped into Spaces, remembers where you were and blocks common trackers on the device.", 14f, muted), marginParams(top = 8))
+        AlertDialog.Builder(this)
+            .setTitle("Welcome to Cofold")
+            .setView(content)
+            .setNegativeButton("Set as default") { _, _ -> requestDefaultBrowser() }
+            .setPositiveButton("Start browsing") { _, _ -> preferences.onboardingShown = true }
+            .setOnCancelListener { preferences.onboardingShown = true }
+            .show()
+    }
+
+    private fun requestDefaultBrowser() {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            val roleManager = getSystemService(android.app.role.RoleManager::class.java)
+            if (roleManager?.isRoleAvailable(android.app.role.RoleManager.ROLE_BROWSER) == true &&
+                !roleManager.isRoleHeld(android.app.role.RoleManager.ROLE_BROWSER)
+            ) {
+                startActivityForResult(roleManager.createRequestRoleIntent(android.app.role.RoleManager.ROLE_BROWSER), 2004)
+                return
+            }
+        }
+        Toast.makeText(this, "Choose Cofold in Android's default browser settings", Toast.LENGTH_LONG).show()
+    }
+
+    private fun showWebPermissionDialog(request: android.webkit.PermissionRequest) {
+        val origin = request.origin.toString()
+        AlertDialog.Builder(this)
+            .setTitle("Allow access?")
+            .setMessage("$origin is asking to use your device.")
+            .setNegativeButton("Deny") { _, _ -> request.deny() }
+            .setPositiveButton("Allow") { _, _ -> request.grant(request.resources) }
+            .setOnCancelListener { request.deny() }
+            .show()
+    }
+
+    private fun settingSwitch(title: String, checked: Boolean, changed: (Boolean) -> Unit): View {
+        val row = android.widget.Switch(this).apply {
+            text = title
+            textSize = 15f
+            setTextColor(ink)
+            isChecked = checked
+            setOnCheckedChangeListener { _, value -> changed(value) }
+            setPadding(0, dp(6), 0, dp(6))
+        }
+        return row
+    }
+
+    private fun setAppearance(dark: Boolean) {
+        if (dark) {
+            background = Color.rgb(29, 27, 36)
+            surface = Color.rgb(48, 45, 57)
+            ink = Color.rgb(245, 242, 250)
+            muted = Color.rgb(185, 179, 198)
+        } else {
+            background = Color.rgb(247, 245, 242)
+            surface = Color.rgb(255, 252, 248)
+            ink = Color.rgb(33, 28, 53)
+            muted = Color.rgb(119, 111, 131)
+        }
+        window.statusBarColor = background
+        window.navigationBarColor = background
+        window.decorView.systemUiVisibility = if (dark) 0 else
+            View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+    }
+
+    private fun applyAppearanceToViews() {
+        if (!::root.isInitialized) return
+        root.setBackgroundColor(background)
+        webHost.setBackgroundColor(Color.WHITE)
+        topBar.setBackgroundColor(background)
+        bottomBar.background = rounded(surface, 26f, 0x22000000)
+        address.setTextColor(ink)
+        address.setHintTextColor(muted)
+        address.background = rounded(surface, 24f, Color.TRANSPARENT)
+        backButton.setTextColor(ink)
+        forwardButton.setTextColor(ink)
+        tabButton.setTextColor(ink)
+        menuButton.setTextColor(ink)
+        homeSurface.setBackgroundColor(background)
+    }
+
+    private fun updateNavigationButtons(view: WebView?) {
+        if (!::backButton.isInitialized) return
+        backButton.alpha = if (view?.canGoBack() == true) 1f else 0.35f
+        forwardButton.alpha = if (view?.canGoForward() == true) 1f else 0.35f
+        backButton.isEnabled = view?.canGoBack() == true
+        forwardButton.isEnabled = view?.canGoForward() == true
     }
 
     private fun spaceChip(space: BrowserSpace): View = textButton(space.name, "Switch space") {

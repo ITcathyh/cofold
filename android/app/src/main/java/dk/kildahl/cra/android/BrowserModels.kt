@@ -186,6 +186,45 @@ class BrowserStore(context: Context) {
         save()
     }
 
+    fun exportData(): String {
+        val root = JSONObject().put("version", 1)
+            .put("session", sessionJson())
+            .put("history", history.toJson { item ->
+                JSONObject().put("url", item.url).put("title", item.title).put("visitedAt", item.visitedAt)
+            })
+        return root.toString(2)
+    }
+
+    fun importData(contents: String): Boolean {
+        return runCatching {
+            val root = JSONObject(contents)
+            val session = root.optJSONObject("session") ?: root
+            tabs.clear()
+            archived.clear()
+            spaces.clear()
+            history.clear()
+            selectedId = session.optString("selectedId").takeIf { it.isNotBlank() }
+            readSpaces(session.optJSONArray("spaces"))
+            readTabs(session.optJSONArray("tabs"), tabs)
+            readTabs(session.optJSONArray("archived"), archived)
+            tabs.removeAll { it.incognito }
+            archived.removeAll { it.incognito }
+            val savedHistory = root.optJSONArray("history")
+            if (savedHistory != null) {
+                for (index in 0 until savedHistory.length()) {
+                    val item = savedHistory.getJSONObject(index)
+                    history += HistoryEntry(item.getString("url"), item.optString("title"), item.optLong("visitedAt"))
+                }
+            }
+            if (spaces.isEmpty()) spaces += BrowserSpace.default()
+            if (tabs.isEmpty()) tabs += BrowserTab()
+            if (selectedId == null || tabs.none { it.id == selectedId }) selectedId = tabs.first().id
+            save()
+            saveHistory()
+            true
+        }.getOrDefault(false)
+    }
+
     fun visibleTabs(): List<BrowserTab> = tabs.sortedWith(
         compareByDescending<BrowserTab> { it.pinned }.thenByDescending { it.lastActive },
     )
@@ -236,14 +275,17 @@ class BrowserStore(context: Context) {
     private fun save() {
         runCatching {
             directory.mkdirs()
-            val root = JSONObject().put("selectedId", selectedId)
+            writeAtomically(sessionFile, sessionJson().toString())
+        }
+    }
+
+    private fun sessionJson(): JSONObject {
+        return JSONObject().put("selectedId", selectedId)
                 .put("spaces", spaces.toJson { space ->
                     JSONObject().put("id", space.id).put("name", space.name).put("color", space.color)
                 })
                 .put("tabs", tabs.filterNot { it.incognito }.toJson(::tabJson))
                 .put("archived", archived.toJson(::tabJson))
-            writeAtomically(sessionFile, root.toString())
-        }
     }
 
     private fun saveHistory() {
