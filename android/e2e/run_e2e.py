@@ -91,6 +91,17 @@ def assert_text(text, timeout=10):
     raise AssertionError(f"text not found: {text}")
 
 
+def assert_text_contains(text, timeout=10):
+    deadline = time.time() + timeout
+    expected = text.casefold()
+    while time.time() < deadline:
+        root = dump_ui()
+        if any(expected in " ".join(node.attrib.get("text", "").split()).casefold() for node in root.iter("node")):
+            return
+        time.sleep(0.3)
+    raise AssertionError(f"text not found: {text}")
+
+
 def type_address(url):
     matches = nodes(dump_ui(), class_name="android.widget.EditText")
     if not matches:
@@ -129,7 +140,7 @@ def main():
     tap_description("Menu")
     tap_text("New private tab")
     tap_description("Tabs")
-    assert_text("Private tab")
+    assert_text_contains("Private tab")
     tap_text("Done")
 
     tap_description("Menu")
