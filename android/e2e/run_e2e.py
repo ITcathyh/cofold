@@ -7,6 +7,7 @@ as a user tap.
 """
 
 import argparse
+import shlex
 import subprocess
 import sys
 import time
@@ -45,7 +46,9 @@ def dump_ui():
 def nodes(root, text=None, description=None, class_name=None):
     matches = []
     for node in root.iter("node"):
-        if text is not None and node.attrib.get("text", "").casefold() != text.casefold():
+        actual_text = node.attrib.get("text", "")
+        text_lines = [line.strip().casefold() for line in actual_text.splitlines()]
+        if text is not None and actual_text.casefold() != text.casefold() and text.casefold() not in text_lines:
             continue
         if description is not None and node.attrib.get("content-desc") != description:
             continue
@@ -107,8 +110,11 @@ def type_address(url):
     if not matches:
         raise AssertionError("address field not found")
     tap_node(matches[0])
-    run("shell", "input", "keyevent", "KEYCODE_CTRL_A")
-    run("shell", "input", "text", url.replace("/", "%s"))
+    current_text = matches[0].attrib.get("text", "")
+    run("shell", "input", "keyevent", "KEYCODE_MOVE_END")
+    if current_text:
+        run("shell", "input", "keyevent", *("KEYCODE_DEL",) * len(current_text))
+    run("shell", "input", "text", shlex.quote(url))
     run("shell", "input", "keyevent", "KEYCODE_ENTER")
 
 

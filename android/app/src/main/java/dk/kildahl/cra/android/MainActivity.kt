@@ -521,13 +521,14 @@ class MainActivity : Activity() {
             }
         }
         view.setDownloadListener(DownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+            val fileName = android.webkit.URLUtil.guessFileName(url, contentDisposition, mimeType)
             val request = DownloadManager.Request(Uri.parse(url)).apply {
                 setMimeType(mimeType)
                 addRequestHeader("User-Agent", userAgent)
                 setDescription("Downloading from Cofold")
-                setTitle(android.webkit.URLUtil.guessFileName(url, contentDisposition, mimeType))
+                setTitle(fileName)
                 setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, title.toString())
+                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
             }
             (getSystemService(DOWNLOAD_SERVICE) as DownloadManager).enqueue(request)
             Toast.makeText(this, "Download started", Toast.LENGTH_SHORT).show()
