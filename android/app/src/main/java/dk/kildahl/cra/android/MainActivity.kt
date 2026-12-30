@@ -64,6 +64,7 @@ class MainActivity : Activity() {
     private var readerEnabled = false
     private var pendingFilePicker: android.webkit.ValueCallback<Array<Uri>>? = null
     private var pendingWebPermission: android.webkit.PermissionRequest? = null
+    private var pendingLaunchUrl: String? = null
     private var mobileUserAgent = ""
     private val desktopUserAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131 Safari/537.36"
 
@@ -83,14 +84,20 @@ class MainActivity : Activity() {
         preferences = AppPreferences(this)
         setAppearance(preferences.darkAppearance)
         buildInterface()
-        handleLaunchIntent(intent)
         showSelectedTab()
-        if (!preferences.onboardingShown) showOnboarding()
+        if (preferences.onboardingShown) {
+            handleLaunchIntent(intent)
+        } else {
+            pendingLaunchUrl = launchUrl(intent)
+            showOnboarding()
+        }
     }
 
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
-        if (intent != null) handleLaunchIntent(intent)
+        if (intent != null) {
+            if (preferences.onboardingShown) handleLaunchIntent(intent) else pendingLaunchUrl = launchUrl(intent)
+        }
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -818,9 +825,15 @@ class MainActivity : Activity() {
             .setTitle("Welcome to Cofold")
             .setView(content)
             .setNegativeButton("Set as default") { _, _ -> requestDefaultBrowser() }
-            .setPositiveButton("Start browsing") { _, _ -> preferences.onboardingShown = true }
-            .setOnCancelListener { preferences.onboardingShown = true }
+            .setPositiveButton("Start browsing") { _, _ -> finishOnboarding() }
+            .setOnCancelListener { finishOnboarding() }
             .show()
+    }
+
+    private fun finishOnboarding() {
+        preferences.onboardingShown = true
+        pendingLaunchUrl?.let { openUrl(it) }
+        pendingLaunchUrl = null
     }
 
     private fun requestDefaultBrowser() {
@@ -911,10 +924,12 @@ class MainActivity : Activity() {
     }
 
     private fun handleLaunchIntent(intent: Intent) {
+        launchUrl(intent)?.let(::openUrl)
+    }
+
+    private fun launchUrl(intent: Intent): String? {
         val url = intent.data?.toString() ?: intent.getStringExtra(Intent.EXTRA_TEXT)
-        if (!url.isNullOrBlank() && (url.startsWith("http://") || url.startsWith("https://"))) {
-            openUrl(url)
-        }
+        return url?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
     }
 
     private fun iconButton(text: String, description: String, action: () -> Unit): TextView = textButton(text, description, action)
