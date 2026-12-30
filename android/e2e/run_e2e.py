@@ -128,8 +128,8 @@ def main():
 
     tap_description("Menu")
     tap_text("New private tab")
-    assert_text("Private tab")
     tap_description("Tabs")
+    assert_text("Private tab")
     tap_text("Done")
 
     tap_description("Menu")

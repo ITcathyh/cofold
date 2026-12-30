@@ -572,6 +572,7 @@ class MainActivity : Activity() {
 
     private fun openNewTab(incognito: Boolean = false) {
         val tab = store.open(incognito = incognito)
+        if (incognito) store.update(tab.id, title = "Private tab")
         showSelectedTab()
         address.requestFocus()
         showKeyboard(address)
