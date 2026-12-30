@@ -593,8 +593,11 @@ def findings():
                     if not os.path.isfile(os.path.join(ROOT, "resources", "app-icons", f"{icon}.png")):
                         hit("app-icon-without-png", f"{rel}:{icon}", i)
     app_dir = os.path.join(SOURCES, "App")
-    parts = {n: open(os.path.join(app_dir, n), encoding="utf-8").read()
-             for n in sorted(os.listdir(app_dir)) if re.fullmatch(r"AppDelegate\+DebugURL\d+\.swift", n)}
+    parts = {}
+    for n in sorted(os.listdir(app_dir)):
+        if re.fullmatch(r"AppDelegate\+DebugURL\d+\.swift", n):
+            with open(os.path.join(app_dir, n), encoding="utf-8") as f:
+                parts[n] = f.read()
     if parts:
         with open(os.path.join(app_dir, "AppDelegate.swift"), encoding="utf-8") as f:
             app = f.read()

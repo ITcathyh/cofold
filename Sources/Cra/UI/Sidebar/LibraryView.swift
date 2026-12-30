@@ -597,9 +597,12 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
     }
 
     /// Scenarios: the files the Media grid shows, newest first.
-    var debugMediaFiles: [MediaLibrary.File] {
+    private var mediaFiles: [MediaLibrary.File] {
         rows.flatMap { row -> [MediaLibrary.File] in if case .media(let files) = row { files } else { [] } }
     }
+
+    /// Scenarios: the files the Media grid shows, newest first.
+    var debugMediaFiles: [MediaLibrary.File] { mediaFiles }
 
     /// Scenarios: a Media tile's menu, as its right-click opens it, or its preview, as a click opens it.
     func debugMediaMenu(_ name: String) -> NSMenu? {
@@ -1220,7 +1223,7 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
             v.open = { [weak self, weak v] file, thumbnail in
                 // Arc previews the pick over the dimmed window; the Library and the space stay as they were.
                 guard let self, let window = v?.window else { return }
-                let files = self.rows.flatMap { row -> [MediaLibrary.File] in if case .media(let f) = row { return f } else { return [] } }
+                let files = self.mediaFiles
                 MediaPreviewController.shared.show(files, at: files.firstIndex(of: file) ?? 0, from: thumbnail, over: window) { [weak v] in
                     v?.thumbnailFrame(for: file)
                 }

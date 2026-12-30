@@ -98,7 +98,7 @@ private struct ArtBackdrop: View {
             base
             Ellipse().fill(c0.opacity(dark ? 0.55 : 0.75)).frame(width: 340, height: 460).blur(radius: 70).offset(x: 130, y: -120)
             Ellipse().fill(c1.opacity(dark ? 0.5 : 0.7)).frame(width: 300, height: 360).blur(radius: 80).offset(x: 170, y: 190)
-            Ellipse().fill((dark ? Color.white : Color.white).opacity(dark ? 0.06 : 0.55)).frame(width: 220, height: 300).blur(radius: 60).offset(x: -20, y: 40)
+            Ellipse().fill(Color.white.opacity(dark ? 0.06 : 0.55)).frame(width: 220, height: 300).blur(radius: 60).offset(x: -20, y: 40)
             Image(nsImage: NoiseTexture.image).resizable(resizingMode: .tile)
                 .opacity(dark ? 0.08 : 0.07).blendMode(dark ? .screen : .multiply)
         }

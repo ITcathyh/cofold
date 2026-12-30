@@ -753,7 +753,8 @@ public struct DesktopHidingRules {
                 lines.append(line)
                 continue
             }
-            switch ParsedBlocklist.classify(line) {
+            let kind = ParsedBlocklist.classify(line)
+            switch kind {
             case .ignored, .comment:
                 networkLines.append(raw)
             case .domains(let names, adblock: false):
@@ -772,7 +773,7 @@ public struct DesktopHidingRules {
                         allowed.insert(domain)
                         ancestorsOfAllowed.formUnion(Self.suffixes(of: domain))
                     }
-                } else if case .domains(_, adblock: true) = ParsedBlocklist.classify(line) {
+                } else if case .domains(_, adblock: true) = kind {
                     let options = line.split(separator: "$", maxSplits: 1).dropFirst().first
                     if options == nil || options == "third-party" || options == "3p" { networkLines.append(raw) }
                 }

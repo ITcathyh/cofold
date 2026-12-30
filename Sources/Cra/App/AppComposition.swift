@@ -1,21 +1,19 @@
 import Foundation
 
-/// What a running Cra is made of, built once: the clock, the feature flags and the store on
+/// What a running Cra is made of, built once: the clock and the store on
 /// the data folder's files (CRA_DATA_DIR for a test instance). AppDelegate builds it at launch;
 /// a test host builds the same graph with a manual clock (Tests/StoreTests.swift), so timed
 /// work is tried on the code that ships rather than on a copy of it.
 @MainActor
 final class AppComposition {
     let clock: Scheduler
-    let flags: FeatureFlags
     let store: SidebarStore
     /// Settings ▸ General ▸ Sync, on the same clock as the store.
     let sync: SettingsSyncService
     private var periodic: [ScheduledWork] = []
 
-    init(clock: Scheduler? = nil, flags: FeatureFlags = .current, deferSecondaryLoad: Bool = false) {
+    init(clock: Scheduler? = nil, deferSecondaryLoad: Bool = false) {
         self.clock = clock ?? LiveScheduler.shared
-        self.flags = flags
         store = SidebarStore(clock: self.clock, deferSecondaryLoad: deferSecondaryLoad)
         sync = SettingsSyncService(store: store, clock: self.clock)
     }

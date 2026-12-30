@@ -20,15 +20,18 @@ public enum PageWatchAmount {
     /// page, so a number it made up counts as not found. The value and that line.
     public static func found(_ text: String, in lines: [String]) -> (value: Double, line: String)? {
         guard let wanted = numbers(in: text).first else { return nil }
-        // By value, so "1,299" copied from "1,299.00" is found.
-        for line in lines where numbers(in: line).contains(wanted) {
-            return (wanted, line)
-        }
-        // The model sometimes copies "-6" as "6" (or the other way round): the page's own sign stands.
+        var signedMatch: (value: Double, line: String)?
+        // By value, so "1,299" copied from "1,299.00" is found. The model sometimes copies "-6" as
+        // "6" (or the other way round): the page's own sign stands. Parse each line once while keeping
+        // exact matches ahead of signed fallbacks.
         for line in lines {
-            if let signed = numbers(in: line).first(where: { abs($0) == abs(wanted) }) { return (signed, line) }
+            let amounts = numbers(in: line)
+            if amounts.contains(wanted) { return (wanted, line) }
+            if signedMatch == nil, let signed = amounts.first(where: { abs($0) == abs(wanted) }) {
+                signedMatch = (signed, line)
+            }
         }
-        return nil
+        return signedMatch
     }
 
     static let groupSeparators: Set<Character> = [" ", "'", "’", "\u{00A0}", "\u{202F}"]

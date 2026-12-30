@@ -46,7 +46,7 @@ public final class MCPOnDemand {
         let method = request?["method"] as? String
         if method == "tools/call" { return .needsCra(replay: replay, replayAnswers: replayAnswers) }
         var answer: Data?
-        session.receive(line, perform: { _, _, _ in }, completion: { answer = $0 })
+        session.receive(line, parsedObject: request, perform: { _, _, _ in }, completion: { answer = $0 })
         keep(line, request: request, answer: answer)
         return .answered(answer)
     }
@@ -57,7 +57,7 @@ public final class MCPOnDemand {
         guard replay.count < 2, let request = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
               ["initialize", "notifications/initialized"].contains(request["method"] as? String) else { return }
         var answer: Data?
-        session.receive(line, perform: { _, _, _ in }, completion: { answer = $0 })
+        session.receive(line, parsedObject: request, perform: { _, _, _ in }, completion: { answer = $0 })
         keep(line, request: request, answer: answer)
     }
 

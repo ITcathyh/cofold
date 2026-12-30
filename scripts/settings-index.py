@@ -160,10 +160,6 @@ def text(literal: str) -> str:
     return re.sub(r"\s+", " ", "".join(out)).strip()
 
 
-def joined(literals: str) -> str:
-    return text("".join(re.findall(LIT, literals)))
-
-
 def scan_joined_literals(src: str, start: int):
     """Read one or more one-line Swift string literals joined by `+` starting at `src[start] == '"'`, or return None."""
     pieces = []
@@ -189,7 +185,8 @@ def entries():
                 path, section, *only = item
             else:
                 path, section, only = item, "", []
-            src = open(os.path.join(ROOT, path), encoding="utf-8").read()
+            with open(os.path.join(ROOT, path), encoding="utf-8") as f:
+                src = f.read()
             if only:
                 # One view of a file with several: from its declaration to the next top-level declaration.
                 start = src.index(only[0])
@@ -257,7 +254,8 @@ def render(rows) -> str:
 
 
 def check_tabs():
-    src = open(os.path.join(ROOT, "Packages/CraCore/Sources/CraCore/SettingsTab.swift"), encoding="utf-8").read()
+    with open(os.path.join(ROOT, "Packages/CraCore/Sources/CraCore/SettingsTab.swift"), encoding="utf-8") as f:
+        src = f.read()
     cases = re.search(r"\bcase (sync[^\n]*)", src).group(1)
     tabs = [c.strip() for c in cases.split(",")]
     page_enum = src[src.index("public enum SettingsPage"):]
@@ -288,7 +286,11 @@ def main():
         sys.exit(1)
     new = render(rows)
     if "--check" in sys.argv:
-        old = open(OUT, encoding="utf-8").read() if os.path.exists(OUT) else ""
+        if os.path.exists(OUT):
+            with open(OUT, encoding="utf-8") as f:
+                old = f.read()
+        else:
+            old = ""
         if old != new:
             print("settings-index: Packages/CraCore/Sources/CraCore/SettingsIndex+Entries.swift is out of date; "
                   "run scripts/settings-index.py")
