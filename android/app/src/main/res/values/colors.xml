@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="cofold_background">#F7F5F2</color>
+    <color name="cofold_surface">#FFFCF8</color>
+    <color name="cofold_ink">#211C35</color>
+    <color name="cofold_muted">#776F83</color>
+    <color name="cofold_accent">#5144A4</color>
+    <color name="cofold_accent_dark">#A9A0FF</color>
+</resources>

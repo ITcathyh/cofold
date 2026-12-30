@@ -138,6 +138,13 @@ CRA_L10N_LANGUAGE=en scripts/scenario.sh link-group-reopen
 Use `scripts/dev.sh` to rebuild and relaunch CraDev on save.
 With the iOS platform installed in Xcode, `scripts/ios.sh build` builds the app for the iOS Simulator.
 
+## Android
+
+The Android product lives in [`android/`](android/). It is a native Android browser host that keeps tabs,
+Spaces, archive, history, private tabs, downloads, sharing and local tracker blocking on the device. Android uses
+the platform WebView because the Mac Chromium bridge is AppKit-specific. Build it on the 49 development machine as
+described in [`android/README.md`](android/README.md).
+
 ## License
 
 Cofold builds on [Cra](https://github.com/crabrowser/cra) by Victor Kildahl and
