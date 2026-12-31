@@ -55,6 +55,13 @@ class CIWorkflowTests(unittest.TestCase):
         self.assertNotIn("\n        if:", translations, "it runs for every pull request and push")
         self.assertNotIn("continue-on-error", translations)
 
+    def test_scheduled_coverage_uses_a_real_base(self):
+        ci = (ROOT / ".github/workflows/ci.yml").read_text()
+        coverage = step(ci, "CraCore, harnesses and coverage")
+        self.assertIsNotNone(coverage, "ci.yml has no coverage step")
+        self.assertIn("github.event_name == 'schedule'", coverage)
+        self.assertRegex(coverage, r"coverage\.py --base .*github\.event_name == 'schedule' && 'HEAD\^1'")
+
 
 def outputs(*paths, arch_code=""):
     """Every line scripts/ci-changes.sh prints for a change to `paths`, as {name: raw value}.

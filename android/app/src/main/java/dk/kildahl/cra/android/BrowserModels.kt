@@ -99,8 +99,11 @@ class BrowserStore(context: Context) {
     }
     private val saveLock = Any()
     private var pendingSave: ScheduledFuture<*>? = null
-    private var pendingSessionPayload: String? = null
-    private var pendingHistoryPayload: String? = null
+    private data class VersionedPayload(val revision: Long, val payload: String)
+    private var sessionRevision = 0L
+    private var historyRevision = 0L
+    private var pendingSessionPayload: VersionedPayload? = null
+    private var pendingHistoryPayload: VersionedPayload? = null
 
     init {
         directory.mkdirs()
@@ -491,8 +494,8 @@ class BrowserStore(context: Context) {
     }
 
     fun flushSaves() {
-        val session: String?
-        val history: String?
+        val session: VersionedPayload?
+        val history: VersionedPayload?
         synchronized(saveLock) {
             pendingSave?.cancel(false)
             pendingSave = null
@@ -521,8 +524,14 @@ class BrowserStore(context: Context) {
     private fun scheduleSave(sessionPayload: String?, historyPayload: String?) {
         synchronized(saveLock) {
             if (saveExecutor.isShutdown) return
-            if (sessionPayload != null) pendingSessionPayload = sessionPayload
-            if (historyPayload != null) pendingHistoryPayload = historyPayload
+            if (sessionPayload != null) {
+                sessionRevision += 1
+                pendingSessionPayload = VersionedPayload(sessionRevision, sessionPayload)
+            }
+            if (historyPayload != null) {
+                historyRevision += 1
+                pendingHistoryPayload = VersionedPayload(historyRevision, historyPayload)
+            }
             pendingSave?.cancel(false)
             pendingSave = saveExecutor.schedule({ flushSaves() }, 150, TimeUnit.MILLISECONDS)
         }
@@ -530,16 +539,21 @@ class BrowserStore(context: Context) {
 
     private fun save() {
         flushSaves()
-        writeSessionPayload(sessionJson().toString())
+        val payload = sessionJson().toString()
+        val versioned = synchronized(saveLock) {
+            sessionRevision += 1
+            VersionedPayload(sessionRevision, payload)
+        }
+        writeSessionPayload(versioned)
     }
 
-    private fun writeSessionPayload(payload: String) {
+    private fun writeSessionPayload(payload: VersionedPayload) {
         synchronized(saveLock) {
-            if (payload == lastSessionPayload) return
+            if (payload.revision != sessionRevision || payload.payload == lastSessionPayload) return
             runCatching {
                 directory.mkdirs()
-                writeAtomically(sessionFile, payload)
-                lastSessionPayload = payload
+                writeAtomically(sessionFile, payload.payload)
+                lastSessionPayload = payload.payload
             }
         }
     }
@@ -557,15 +571,20 @@ class BrowserStore(context: Context) {
 
     private fun saveHistory() {
         flushSaves()
-        writeHistoryPayload(historyJson())
+        val payload = historyJson()
+        val versioned = synchronized(saveLock) {
+            historyRevision += 1
+            VersionedPayload(historyRevision, payload)
+        }
+        writeHistoryPayload(versioned)
     }
 
-    private fun writeHistoryPayload(payload: String) {
+    private fun writeHistoryPayload(payload: VersionedPayload) {
         synchronized(saveLock) {
-            if (payload == lastHistoryPayload) return
+            if (payload.revision != historyRevision || payload.payload == lastHistoryPayload) return
             runCatching {
-                writeAtomically(historyFile, payload)
-                lastHistoryPayload = payload
+                writeAtomically(historyFile, payload.payload)
+                lastHistoryPayload = payload.payload
             }
         }
     }

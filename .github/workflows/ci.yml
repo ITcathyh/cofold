@@ -182,10 +182,10 @@ jobs:
       # Every test once, compiled with coverage; a failing test fails this step with its output.
       # Gates: changed lines under test >= 70 %, CraCore >= 85 % (docs/testing.md).
       - name: CraCore, harnesses and coverage
-        if: github.event_name == 'pull_request' || github.event.before != '0000000000000000000000000000000000000000'
+        if: github.event_name == 'pull_request' || github.event_name == 'schedule' || github.event.before != '0000000000000000000000000000000000000000'
         run: |
           set -o pipefail
-          scripts/coverage.py --base "${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}" | tee coverage.md
+          scripts/coverage.py --base "${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event_name == 'schedule' && 'HEAD^1' || github.event.before }}" | tee coverage.md
 
       # A new branch's first push has no base to measure changed lines against.
       - name: CraCore and harnesses

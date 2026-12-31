@@ -23,12 +23,21 @@ wait 1
 cra://debug?suggest=cra%20signed
 expect-log Cra suggest cra signed .*search=https://kagi\.com/search\?token=CraTest1284abc&q=cra%20signed
 
+# Replacing a saved session link updates the file used after a relaunch.
+cra://debug?kagiToken=https%3A%2F%2Fkagi.com%2Fsearch%3Ftoken%3DCraTest1297xyz
+expect-log search engine: Kagi session link set
+relaunch
+cra://debug?kagiProvider=1
+wait 1
+cra://debug?suggest=cra%20overwritten
+expect-log Cra suggest cra overwritten .*search=https://kagi\.com/search\?token=CraTest1297xyz&q=cra%20overwritten
+
 # An incognito window of the profile searches with it as well.
 cra://debug?incognitoWindow=${PAGE}?n=private
 expect-log GET /page\.html\?n=private
 wait 2
 cra://debug?suggest=cra%20private
-expect-log Cra suggest cra private .*search=https://kagi\.com/search\?token=CraTest1284abc&q=cra%20private
+expect-log Cra suggest cra private .*search=https://kagi\.com/search\?token=CraTest1297xyz&q=cra%20private
 cra://action/closeWindow
 wait 2
 
@@ -38,13 +47,13 @@ cra://debug?kagiProvider=1
 expect-log search engine: Kagi's extension provider set
 wait 1
 cra://debug?suggest=cra%20provider
-expect-log Cra suggest cra provider .*search=https://kagi\.com/search\?token=CraTest1284abc&q=cra%20provider
+expect-log Cra suggest cra provider .*search=https://kagi\.com/search\?token=CraTest1297xyz&q=cra%20provider
 
 # Not a session link: nothing changes.
 cra://debug?kagiToken=https%3A%2F%2Fexample.com%2Fsearch%3Ftoken%3DCraTest1284abc
 expect-log search engine: not a Kagi session link
 cra://debug?suggest=cra%20kept
-expect-log Cra suggest cra kept .*search=https://kagi\.com/search\?token=CraTest1284abc&q=cra%20kept
+expect-log Cra suggest cra kept .*search=https://kagi\.com/search\?token=CraTest1297xyz&q=cra%20kept
 
 # Remove.
 cra://debug?kagiToken=

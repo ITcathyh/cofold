@@ -136,6 +136,14 @@ class MainActivity : Activity() {
             }.onFailure {
                 Toast.makeText(this, "Could not export data", Toast.LENGTH_SHORT).show()
             }
+        } else if (requestCode == privateUnlockRequestCode) {
+            privateUnlockDialog?.dismiss()
+            privateUnlockDialog = null
+            if (resultCode == RESULT_OK) {
+                privateTabsUnlocked = true
+                currentWebView?.visibility = View.VISIBLE
+                showSelectedTab()
+            }
         }
     }
 

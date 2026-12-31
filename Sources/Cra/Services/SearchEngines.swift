@@ -136,11 +136,24 @@ final class SearchEngines {
         let file = kagiTokenFile(profilePath: profilePath)
         kagiTokens[profilePath ?? ""] = token
         guard let token else { try? FileManager.default.removeItem(at: file); return }
-        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        guard FileManager.default.createFile(atPath: file.path, contents: KagiSessionLink.fileContents(token), attributes: [.posixPermissions: 0o600]) else {
+        let fm = FileManager.default
+        var temporary: URL?
+        do {
+            try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            temporary = file.deletingLastPathComponent()
+                .appendingPathComponent(".\(file.lastPathComponent).\(UUID().uuidString)")
+            try KagiSessionLink.fileContents(token).write(to: temporary!, options: .withoutOverwriting)
+            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: temporary!.path)
+            if fm.fileExists(atPath: file.path) {
+                try fm.replaceItemAt(file, withItemAt: temporary!)
+            } else {
+                try fm.moveItem(at: temporary!, to: file)
+            }
+            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        } catch {
+            if let temporary { try? fm.removeItem(at: temporary) }
             return CraLog.note("search engine: the Kagi session link couldn't be saved")
         }
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
     }
 
     private func kagiTokenFile(profilePath: String?) -> URL {

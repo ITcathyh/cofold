@@ -64,6 +64,31 @@ class BrowserStoreFeatureTest {
         assertEquals(listOf("https://example.com"), store.bookmarks.map { it.url })
     }
 
+    @Test
+    fun pendingSaveFollowedBySynchronousSavePersistsTheLatestState() {
+        val directory = Files.createTempDirectory("cofold-store-test").toFile()
+        val context = object : ContextWrapper(null as Context?) {
+            override fun getFilesDir() = directory
+        }
+        try {
+            val store = BrowserStore(context)
+            val tab = store.open("https://example.com", background = true)
+            store.select(tab.id)
+            store.addBookmark("https://latest.example", "Latest")
+            store.close()
+
+            val reloaded = BrowserStore(context)
+            try {
+                assertEquals(tab.id, reloaded.selectedId)
+                assertEquals(listOf("https://latest.example"), reloaded.bookmarks.map { it.url })
+            } finally {
+                reloaded.close()
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     private fun newStore(): BrowserStore {
         val directory = Files.createTempDirectory("cofold-store-test").toFile()
         val context = object : ContextWrapper(null as Context?) {
