@@ -363,6 +363,24 @@ class MainActivity : Activity() {
             pinned.forEach { tab -> content.addView(pageRow(tab, allowClose = false)) }
         }
 
+        content.addView(label("Favorites", 18f, ink), marginParams(top = 26))
+        if (store.bookmarks.isEmpty()) {
+            content.addView(label("Bookmark a page from the menu to keep it here.", 14f, muted), marginParams(top = 8))
+        } else {
+            store.bookmarks.take(4).forEach { bookmark ->
+                content.addView(savedPageRow(bookmark.title, bookmark.url), marginParams(top = 4))
+            }
+        }
+
+        content.addView(label("Reading list", 18f, ink), marginParams(top = 26))
+        if (store.readingList.isEmpty()) {
+            content.addView(label("Save an article from the menu to read it later.", 14f, muted), marginParams(top = 8))
+        } else {
+            store.readingList.take(4).forEach { item ->
+                content.addView(savedPageRow(item.title, item.url, if (item.isRead) "Read" else "Unread"), marginParams(top = 4))
+            }
+        }
+
         content.addView(label("Recent", 18f, ink), marginParams(top = 26))
         val recent = store.history.take(5)
         if (recent.isEmpty()) {
@@ -417,6 +435,22 @@ class MainActivity : Activity() {
                 showSelectedTab()
             }, LinearLayout.LayoutParams(dp(42), dp(42)))
         }
+        return row
+    }
+
+    private fun savedPageRow(title: String, url: String, status: String? = null): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            background = rounded(surface, 14f, 0x18000000)
+            setOnClickListener { openUrl(url) }
+        }
+        val heading = label(title.ifBlank { BrowserSearch.display(url) }, 14f, ink)
+        heading.maxLines = 1
+        heading.ellipsize = android.text.TextUtils.TruncateAt.END
+        row.addView(heading)
+        val detail = listOfNotNull(BrowserSearch.display(url).takeIf { it.isNotBlank() }, status).joinToString(" · ")
+        row.addView(label(detail, 12f, muted), marginParams(top = 3))
         return row
     }
 
@@ -678,7 +712,7 @@ class MainActivity : Activity() {
     private fun showTabs() {
         if (tabOverlay != null) return
         val overlay = FrameLayout(this).apply {
-            setBackgroundColor(0xCCF7F5F2.toInt())
+            setBackgroundColor((this@MainActivity.background and 0x00FFFFFF) or 0xD9000000.toInt())
             isClickable = true
         }
         tabOverlay = overlay
@@ -721,13 +755,26 @@ class MainActivity : Activity() {
 
         val selectedSpace = store.selectedSpace
         val tabs = store.tabsInSpace(selectedSpace.id).sortedByDescending { it.lastActive }
-        val tabsList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val tabsList = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            clipToPadding = false
+        }
         if (tabs.isEmpty()) {
             tabsList.addView(label("No tabs in ${selectedSpace.name}.", 15f, muted), marginParams(top = 24))
         } else {
-            tabs.forEach { tab ->
-                val row = pageRow(tab, allowClose = true)
-                row.tag = "${tab.title} ${tab.url} ${BrowserSearch.display(tab.url)}".lowercase()
+            tabs.chunked(2).forEach { group ->
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.TOP
+                }
+                group.forEachIndexed { index, tab ->
+                    val card = pageRow(tab, allowClose = true)
+                    card.tag = "${tab.title} ${tab.url} ${BrowserSearch.display(tab.url)}".lowercase()
+                    row.addView(card, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                        marginEnd = if (index == 0 && group.size > 1) dp(8) else 0
+                    })
+                }
+                if (group.size == 1) row.addView(Space(this), LinearLayout.LayoutParams(0, 1, 1f))
                 tabsList.addView(row, marginParams(top = 8))
             }
         }
@@ -735,18 +782,15 @@ class MainActivity : Activity() {
         searchTabs.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(text: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(text: CharSequence?, start: Int, before: Int, count: Int) {
-                val query = text?.toString()?.trim()?.lowercase().orEmpty()
-                for (index in 0 until tabsList.childCount) {
-                    val row = tabsList.getChildAt(index)
-                    val searchable = row.tag?.toString().orEmpty()
-                    if (searchable.isNotEmpty()) row.visibility = if (searchable.contains(query)) View.VISIBLE else View.GONE
-                }
+                filterTabCards(tabsList, text?.toString()?.trim()?.lowercase().orEmpty())
             }
             override fun afterTextChanged(editable: Editable?) = Unit
         })
 
         val archive = textButton("Archive (${store.archived.size})", "Open archive") { showArchive() }
         content.addView(archive, marginParams(top = 20, height = 48))
+        val closeOthers = textButton("Close other tabs", "Close other tabs") { confirmCloseOtherTabs() }
+        content.addView(closeOthers, marginParams(top = 4, height = 48))
         val scroll = ScrollView(this).apply { addView(content) }
         overlay.addView(scroll, FrameLayout.LayoutParams(-1, -1))
     }
@@ -756,9 +800,47 @@ class MainActivity : Activity() {
         populateTabOverlay(overlay)
     }
 
+    private fun filterTabCards(view: View, query: String): Boolean {
+        val searchable = view.tag?.toString().orEmpty()
+        if (searchable.isNotEmpty()) {
+            val visible = query.isEmpty() || searchable.contains(query)
+            view.visibility = if (visible) View.VISIBLE else View.GONE
+            return visible
+        }
+        if (view is ViewGroup) {
+            var anyVisible = false
+            for (index in 0 until view.childCount) {
+                anyVisible = filterTabCards(view.getChildAt(index), query) || anyVisible
+            }
+            if (view !== tabOverlay) view.visibility = if (anyVisible || query.isEmpty()) View.VISIBLE else View.GONE
+            return anyVisible
+        }
+        return query.isEmpty()
+    }
+
     private fun hideTabs() {
         tabOverlay?.let { root.removeView(it) }
         tabOverlay = null
+    }
+
+    private fun confirmCloseOtherTabs() {
+        val count = store.tabs.count { it.id != store.selectedId }
+        if (count == 0) {
+            Toast.makeText(this, "There are no other tabs", Toast.LENGTH_SHORT).show()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Close other tabs?")
+            .setMessage("$count tabs will close. Regular pages will stay in the archive.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Close") { _, _ ->
+                store.tabs.toList().filter { it.id != store.selectedId }.forEach {
+                    if (it.incognito) store.close(it.id) else store.archive(it.id)
+                }
+                refreshTabOverlay()
+                showSelectedTab()
+            }
+            .show()
     }
 
     private fun showArchive() {
@@ -781,13 +863,21 @@ class MainActivity : Activity() {
     }
 
     private fun showMenu() {
+        val selected = store.selected
+        val pageUrl = currentWebView?.url ?: selected?.url.orEmpty()
+        val bookmarkLabel = if (store.isBookmarked(pageUrl)) "Remove bookmark" else "Add bookmark"
+        val readingLabel = if (store.readingList.any { it.url == pageUrl }) "Remove from reading list" else "Add to reading list"
         val items = arrayOf(
             "New tab",
             "New private tab",
-            if (store.selected?.pinned == true) "Unpin page" else "Pin page",
+            bookmarkLabel,
+            readingLabel,
+            if (selected?.pinned == true) "Unpin page" else "Pin page",
             "Reader mode",
             "Share page",
             "History",
+            "Bookmarks",
+            "Reading list",
             "Spaces",
             "Settings",
         )
@@ -795,14 +885,42 @@ class MainActivity : Activity() {
             when (which) {
                 0 -> openNewTab()
                 1 -> openNewTab(incognito = true)
-                2 -> store.selected?.let { store.togglePinned(it.id); showSelectedTab() }
-                3 -> toggleReaderMode()
-                4 -> shareCurrentPage()
-                5 -> showHistory()
-                6 -> showSpaces()
-                7 -> showSettings()
+                2 -> toggleBookmark(pageUrl, selected?.title.orEmpty())
+                3 -> toggleReadingList(pageUrl, selected?.title.orEmpty())
+                4 -> selected?.let { store.togglePinned(it.id); showSelectedTab() }
+                5 -> toggleReaderMode()
+                6 -> shareCurrentPage()
+                7 -> showHistory()
+                8 -> showBookmarks()
+                9 -> showReadingList()
+                10 -> showSpaces()
+                11 -> showSettings()
             }
         }.show()
+    }
+
+    private fun toggleBookmark(url: String, title: String) {
+        if (store.isBookmarked(url)) {
+            store.removeBookmark(url)
+            Toast.makeText(this, "Removed from bookmarks", Toast.LENGTH_SHORT).show()
+        } else if (store.addBookmark(url, title) != null) {
+            Toast.makeText(this, "Bookmarked", Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(this, "Only web pages can be bookmarked", Toast.LENGTH_SHORT).show()
+        }
+        showSelectedTab()
+    }
+
+    private fun toggleReadingList(url: String, title: String) {
+        if (store.readingList.any { it.url == url }) {
+            store.removeFromReadingList(url)
+            Toast.makeText(this, "Removed from reading list", Toast.LENGTH_SHORT).show()
+        } else if (store.addToReadingList(url, title) != null) {
+            Toast.makeText(this, "Saved for later", Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(this, "Only web pages can be saved", Toast.LENGTH_SHORT).show()
+        }
+        showSelectedTab()
     }
 
     private fun toggleReaderMode() {
@@ -829,6 +947,48 @@ class MainActivity : Activity() {
             putExtra(Intent.EXTRA_TEXT, url)
             putExtra(Intent.EXTRA_TITLE, tab.title)
         }, "Share page"))
+    }
+
+    private fun showBookmarks() {
+        val items = store.bookmarks.toList()
+        if (items.isEmpty()) {
+            Toast.makeText(this, "No bookmarks yet", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val labels = items.map { "${it.title}\n${BrowserSearch.display(it.url)}" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Bookmarks")
+            .setItems(labels) { _, which -> openUrl(items[which].url) }
+            .setNegativeButton("Close", null)
+            .setNeutralButton("Clear") { _, _ ->
+                items.forEach { store.removeBookmark(it.url) }
+                showHomeAfterDialog()
+            }
+            .show()
+    }
+
+    private fun showReadingList() {
+        val items = store.readingList.toList()
+        if (items.isEmpty()) {
+            Toast.makeText(this, "Reading list is empty", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val labels = items.map { item ->
+            val status = if (item.isRead) "Read" else "Unread"
+            "${item.title}\n${BrowserSearch.display(item.url)} · $status"
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Reading list")
+            .setItems(labels) { _, which ->
+                store.markReadingListRead(items[which].url)
+                openUrl(items[which].url)
+            }
+            .setNegativeButton("Close", null)
+            .setNeutralButton("Clear") { _, _ ->
+                items.forEach { store.removeFromReadingList(it.url) }
+                showHomeAfterDialog()
+            }
+            .show()
     }
 
     private fun showHistory() {
@@ -898,6 +1058,12 @@ class MainActivity : Activity() {
             applyAppearanceToViews()
             showSelectedTab()
         })
+        content.addView(textButton("Open bookmarks", "Open bookmarks") {
+            showBookmarks()
+        }, marginParams(top = 8, height = 48))
+        content.addView(textButton("Open reading list", "Open reading list") {
+            showReadingList()
+        }, marginParams(top = 4, height = 48))
         content.addView(textButton("Export browsing data", "Export browsing data") {
             startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                 type = "application/json"
