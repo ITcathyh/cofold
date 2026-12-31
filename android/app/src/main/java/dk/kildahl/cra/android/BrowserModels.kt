@@ -37,6 +37,21 @@ data class HistoryEntry(
     val visitedAt: Long = System.currentTimeMillis(),
 )
 
+data class Bookmark(
+    val id: String = UUID.randomUUID().toString(),
+    val url: String,
+    val title: String,
+    val addedAt: Long = System.currentTimeMillis(),
+)
+
+data class ReadingListEntry(
+    val id: String = UUID.randomUUID().toString(),
+    val url: String,
+    val title: String,
+    val addedAt: Long = System.currentTimeMillis(),
+    var isRead: Boolean = false,
+)
+
 object BrowserSearch {
     const val homeUrl = "about:cofold"
     private const val searchUrl = "https://duckduckgo.com/?q="
@@ -69,6 +84,8 @@ class BrowserStore(context: Context) {
     val archived: MutableList<BrowserTab> = mutableListOf()
     val spaces: MutableList<BrowserSpace> = mutableListOf()
     val history: MutableList<HistoryEntry> = mutableListOf()
+    val bookmarks: MutableList<Bookmark> = mutableListOf()
+    val readingList: MutableList<ReadingListEntry> = mutableListOf()
     var selectedId: String? = null
         private set
 
@@ -137,6 +154,102 @@ class BrowserStore(context: Context) {
         return space
     }
 
+    fun renameSpace(id: String, name: String): BrowserSpace? {
+        val space = spaces.firstOrNull { it.id == id } ?: return null
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return space
+        space.name = trimmed
+        save()
+        return space
+    }
+
+    fun deleteSpace(id: String): Boolean {
+        if (id == BrowserSpace.defaultId || spaces.none { it.id == id }) return false
+        val defaultSpace = spaces.firstOrNull { it.id == BrowserSpace.defaultId }
+            ?: BrowserSpace.default().also { spaces.add(0, it) }
+        tabs.filter { it.spaceId == id }.forEach { it.spaceId = defaultSpace.id }
+        spaces.removeAll { it.id == id }
+        save()
+        return true
+    }
+
+    fun addBookmark(url: String, title: String = ""): Bookmark? {
+        val normalized = webDestination(url) ?: return null
+        bookmarks.firstOrNull { it.url == normalized }?.let {
+            if (title.isNotBlank() && it.title != title) {
+                bookmarks[bookmarks.indexOf(it)] = it.copy(title = title)
+                save()
+            }
+            return it
+        }
+        return Bookmark(url = normalized, title = title.ifBlank { BrowserSearch.display(normalized) })
+            .also { bookmarks.add(0, it); save() }
+    }
+
+    fun removeBookmark(url: String): Boolean {
+        val removed = bookmarks.removeAll { it.url == url }
+        if (removed) save()
+        return removed
+    }
+
+    fun isBookmarked(url: String): Boolean = bookmarks.any { it.url == url }
+
+    fun addToReadingList(url: String, title: String = ""): ReadingListEntry? {
+        val normalized = webDestination(url) ?: return null
+        readingList.firstOrNull { it.url == normalized }?.let { return it }
+        return ReadingListEntry(url = normalized, title = title.ifBlank { BrowserSearch.display(normalized) })
+            .also { readingList.add(0, it); save() }
+    }
+
+    fun removeFromReadingList(url: String): Boolean {
+        val removed = readingList.removeAll { it.url == url }
+        if (removed) save()
+        return removed
+    }
+
+    fun markReadingListRead(url: String, read: Boolean = true): Boolean {
+        val item = readingList.firstOrNull { it.url == url } ?: return false
+        item.isRead = read
+        save()
+        return true
+    }
+
+    fun closeAll(spaceId: String? = null): Int {
+        val closing = tabs.filter { spaceId == null || it.spaceId == spaceId }
+        if (closing.isEmpty()) return 0
+        val selectedWasClosed = closing.any { it.id == selectedId }
+        closing.filterNot { it.incognito || it.url.startsWith("about:") }.forEach { archived.add(0, it) }
+        tabs.removeAll(closing.toSet())
+        if (tabs.isEmpty()) tabs += BrowserTab(spaceId = spaceId ?: BrowserSpace.defaultId)
+        if (selectedWasClosed || selectedId == null || tabs.none { it.id == selectedId }) selectedId = tabs.last().id
+        save()
+        return closing.size
+    }
+
+    fun restoreLastClosed(): BrowserTab? = archived.firstOrNull()?.let { restore(it.id) }
+
+    fun searchHistory(query: String): List<HistoryEntry> {
+        val term = query.trim().lowercase()
+        if (term.isEmpty()) return history.toList()
+        return history.filter { it.title.lowercase().contains(term) || it.url.lowercase().contains(term) }
+    }
+
+    fun searchBookmarks(query: String): List<Bookmark> {
+        val term = query.trim().lowercase()
+        if (term.isEmpty()) return bookmarks.toList()
+        return bookmarks.filter { it.title.lowercase().contains(term) || it.url.lowercase().contains(term) }
+    }
+
+    private fun webDestination(input: String): String? {
+        val raw = input.trim()
+        if (raw.contains("://") && !raw.startsWith("http://", ignoreCase = true) &&
+            !raw.startsWith("https://", ignoreCase = true)
+        ) return null
+        return BrowserSearch.destination(raw).takeIf {
+            it.startsWith("http://") || it.startsWith("https://")
+        }
+    }
+
     fun close(id: String): BrowserTab? {
         val index = tabs.indexOfFirst { it.id == id }
         if (index < 0) return selected
@@ -162,10 +275,12 @@ class BrowserStore(context: Context) {
     fun restore(id: String): BrowserTab? {
         val tab = archived.firstOrNull { it.id == id } ?: return selected
         archived.remove(tab)
-        tabs.add(0, tab.copy(lastActive = System.currentTimeMillis()))
-        selectedId = tab.id
+        val spaceId = if (spaces.any { it.id == tab.spaceId }) tab.spaceId else BrowserSpace.defaultId
+        val restored = tab.copy(lastActive = System.currentTimeMillis(), spaceId = spaceId)
+        tabs.add(0, restored)
+        selectedId = restored.id
         save()
-        return tab
+        return restored
     }
 
     fun addHistory(url: String, title: String) {
@@ -187,11 +302,13 @@ class BrowserStore(context: Context) {
     }
 
     fun exportData(): String {
-        val root = JSONObject().put("version", 1)
+        val root = JSONObject().put("version", 2)
             .put("session", sessionJson())
             .put("history", history.toJson { item ->
                 JSONObject().put("url", item.url).put("title", item.title).put("visitedAt", item.visitedAt)
             })
+            .put("bookmarks", bookmarks.toJson(::bookmarkJson))
+            .put("readingList", readingList.toJson(::readingListJson))
         return root.toString(2)
     }
 
@@ -207,6 +324,8 @@ class BrowserStore(context: Context) {
             readSpaces(session.optJSONArray("spaces"))
             readTabs(session.optJSONArray("tabs"), tabs)
             readTabs(session.optJSONArray("archived"), archived)
+            readBookmarks(session.optJSONArray("bookmarks") ?: root.optJSONArray("bookmarks"))
+            readReadingList(session.optJSONArray("readingList") ?: root.optJSONArray("readingList"))
             tabs.removeAll { it.incognito }
             archived.removeAll { it.incognito }
             val savedHistory = root.optJSONArray("history")
@@ -238,6 +357,8 @@ class BrowserStore(context: Context) {
             readSpaces(root.optJSONArray("spaces"))
             readTabs(root.optJSONArray("tabs"), tabs)
             readTabs(root.optJSONArray("archived"), archived)
+            readBookmarks(root.optJSONArray("bookmarks"))
+            readReadingList(root.optJSONArray("readingList"))
         }
         runCatching {
             val saved = JSONArray(historyFile.readText())
@@ -272,6 +393,39 @@ class BrowserStore(context: Context) {
         }
     }
 
+    private fun readBookmarks(array: JSONArray?) {
+        if (array == null) return
+        for (index in 0 until array.length()) {
+            val item = array.getJSONObject(index)
+            val url = item.optString("url")
+            if (url.startsWith("http://") || url.startsWith("https://")) {
+                bookmarks += Bookmark(
+                    id = item.optString("id").ifBlank { UUID.randomUUID().toString() },
+                    url = url,
+                    title = item.optString("title", BrowserSearch.display(url)),
+                    addedAt = item.optLong("addedAt", System.currentTimeMillis()),
+                )
+            }
+        }
+    }
+
+    private fun readReadingList(array: JSONArray?) {
+        if (array == null) return
+        for (index in 0 until array.length()) {
+            val item = array.getJSONObject(index)
+            val url = item.optString("url")
+            if (url.startsWith("http://") || url.startsWith("https://")) {
+                readingList += ReadingListEntry(
+                    id = item.optString("id").ifBlank { UUID.randomUUID().toString() },
+                    url = url,
+                    title = item.optString("title", BrowserSearch.display(url)),
+                    addedAt = item.optLong("addedAt", System.currentTimeMillis()),
+                    isRead = item.optBoolean("isRead"),
+                )
+            }
+        }
+    }
+
     private fun save() {
         runCatching {
             directory.mkdirs()
@@ -286,6 +440,8 @@ class BrowserStore(context: Context) {
                 })
                 .put("tabs", tabs.filterNot { it.incognito }.toJson(::tabJson))
                 .put("archived", archived.toJson(::tabJson))
+                .put("bookmarks", bookmarks.toJson(::bookmarkJson))
+                .put("readingList", readingList.toJson(::readingListJson))
     }
 
     private fun saveHistory() {
@@ -304,6 +460,19 @@ class BrowserStore(context: Context) {
         .put("incognito", tab.incognito)
         .put("spaceId", tab.spaceId)
         .put("pinned", tab.pinned)
+
+    private fun bookmarkJson(bookmark: Bookmark): JSONObject = JSONObject()
+        .put("id", bookmark.id)
+        .put("url", bookmark.url)
+        .put("title", bookmark.title)
+        .put("addedAt", bookmark.addedAt)
+
+    private fun readingListJson(item: ReadingListEntry): JSONObject = JSONObject()
+        .put("id", item.id)
+        .put("url", item.url)
+        .put("title", item.title)
+        .put("addedAt", item.addedAt)
+        .put("isRead", item.isRead)
 
     private fun writeAtomically(file: File, contents: String) {
         val temporary = File(file.parentFile, "${file.name}.tmp")

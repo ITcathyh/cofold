@@ -1,8 +1,16 @@
 package dk.kildahl.cra.android
 
+import android.content.ContextWrapper
+import java.io.File
+import java.nio.file.Files
 import kotlin.test.Test
+import kotlin.test.assertFalse
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+
+private class BrowserStoreTestContext(private val root: File) : ContextWrapper(null) {
+    override fun getFilesDir(): File = root
+}
 
 class BrowserModelsTest {
     @Test
@@ -41,5 +49,20 @@ class BrowserModelsTest {
     @Test
     fun homeUrlIsAValidTabDestination() {
         assertEquals(BrowserSearch.homeUrl, BrowserSearch.destination(BrowserSearch.homeUrl))
+    }
+
+    @Test
+    fun deletingSpaceMovesItsTabsToToday() {
+        val root = Files.createTempDirectory("cofold-store").toFile()
+        try {
+            val store = BrowserStore(BrowserStoreTestContext(root))
+            val work = store.createSpace("Work")
+            val tab = store.open("https://work.example", spaceId = work.id)
+            assertTrue(store.deleteSpace(work.id))
+            assertEquals(BrowserSpace.defaultId, store.tabs.first { it.id == tab.id }.spaceId)
+            assertFalse(store.deleteSpace(BrowserSpace.defaultId))
+        } finally {
+            root.deleteRecursively()
+        }
     }
 }
