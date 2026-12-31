@@ -165,7 +165,8 @@ def main():
     tap_text("Done", "No tabs in this space", absent=("Cofold Fixture",))
 
     tap_text("Search or enter address", "Cofold")
-    type_address(args.url + "?space=research")
+    research_url = args.url + "?space=research"
+    type_address(research_url)
     tap_description("Menu", "Cofold Fixture", "fixture-ready")
     tap_description("Reader mode")
     tap_description("Increase font size", "Reader mode")
@@ -196,7 +197,10 @@ def main():
 
     tap_text("Open second page")
     tap_description("Back", "Cofold Second", "Back to fixture")
-    wait_ui("Cofold Fixture", "fixture-ready")
+    # A page restored from WebView's back cache may expose only its title. Check
+    # the actual address too, since Today and Research have the same page title.
+    tap_description("Edit address", "Cofold Fixture", absent=("Cofold Second",))
+    tap_text("Cancel", research_url, field=True)
     check_library("History", "Cofold Fixture", "Cofold Second")
 
     tap_description("Menu")
