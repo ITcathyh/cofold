@@ -3,6 +3,7 @@ package dk.kildahl.cra.android
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.DownloadManager
+import android.app.KeyguardManager
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
@@ -48,6 +49,7 @@ class MainActivity : Activity() {
         const val importRequestCode = 2002
         const val exportRequestCode = 2003
         const val webPermissionRequestCode = 2005
+        const val privateUnlockRequestCode = 2006
     }
     private lateinit var store: BrowserStore
     private lateinit var preferences: AppPreferences
@@ -69,6 +71,8 @@ class MainActivity : Activity() {
     private var currentWebView: WebView? = null
     private val webViews = mutableMapOf<String, WebView>()
     private var readerEnabled = false
+    private var privateTabsUnlocked = true
+    private var privateUnlockDialog: AlertDialog? = null
     private var pendingFilePicker: android.webkit.ValueCallback<Array<Uri>>? = null
     private var pendingWebPermission: android.webkit.PermissionRequest? = null
     private var pendingLaunchUrl: String? = null
@@ -147,9 +151,22 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        if (::preferences.isInitialized && preferences.privateTabsLocked && store.selected?.incognito == true) {
+            privateTabsUnlocked = false
+            currentWebView?.visibility = View.GONE
+        }
         super.onPause()
         currentWebView?.let { view ->
             store.update(view.tag as? String ?: return, view.url, view.title)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::store.isInitialized && ::preferences.isInitialized && preferences.privateTabsLocked &&
+            store.selected?.incognito == true && !privateTabsUnlocked && privateUnlockDialog?.isShowing != true
+        ) {
+            showPrivateUnlock()
         }
     }
 
@@ -207,16 +224,46 @@ class MainActivity : Activity() {
     }
 
     private fun applyContentInsets() {
-        val top = dp(56)
-        val bottom = dp(68)
+        val addressHeight = toolbarAddressHeight()
+        val bottomHeight = toolbarBottomHeight()
+        val contentTop = if (preferences.addressBarAtBottom) 0 else dp(addressHeight)
+        val contentBottom = dp(bottomHeight + if (preferences.addressBarAtBottom) addressHeight else 0)
         (webHost.layoutParams as FrameLayout.LayoutParams).apply {
-            topMargin = top
-            bottomMargin = bottom
+            topMargin = contentTop
+            bottomMargin = contentBottom
         }.also { webHost.layoutParams = it }
         (homeSurface.layoutParams as FrameLayout.LayoutParams).apply {
-            topMargin = top
-            bottomMargin = bottom
+            topMargin = contentTop
+            bottomMargin = contentBottom
         }.also { homeSurface.layoutParams = it }
+        (topBar.layoutParams as FrameLayout.LayoutParams).apply {
+            gravity = if (preferences.addressBarAtBottom) Gravity.BOTTOM else Gravity.TOP
+            topMargin = 0
+            bottomMargin = if (preferences.addressBarAtBottom) dp(bottomHeight) else 0
+            height = dp(addressHeight)
+        }.also { topBar.layoutParams = it }
+        (bottomBar.layoutParams as FrameLayout.LayoutParams).apply {
+            gravity = Gravity.BOTTOM
+            height = dp(bottomHeight)
+        }.also { bottomBar.layoutParams = it }
+        val topPadding = if (preferences.compactToolbar) 4 else 8
+        val bottomPadding = if (preferences.compactToolbar) 6 else 8
+        topBar.setPadding(dp(12), dp(topPadding), dp(12), dp(topPadding))
+        bottomBar.setPadding(dp(12), dp(bottomPadding), dp(12), dp(bottomPadding))
+        (loadingProgress.layoutParams as FrameLayout.LayoutParams).apply {
+            gravity = if (preferences.addressBarAtBottom) Gravity.BOTTOM else Gravity.TOP
+            topMargin = if (preferences.addressBarAtBottom) 0 else dp(addressHeight - 1)
+            bottomMargin = if (preferences.addressBarAtBottom) dp(bottomHeight + addressHeight - 1) else 0
+        }.also { loadingProgress.layoutParams = it }
+    }
+
+    private fun toolbarAddressHeight(): Int = if (preferences.compactToolbar) 48 else 56
+
+    private fun toolbarBottomHeight(): Int = if (preferences.compactToolbar) 56 else 64
+
+    private fun contentAnchoredParams(): FrameLayout.LayoutParams = anchoredParams(height = -1, gravity = Gravity.TOP).apply {
+        topMargin = if (preferences.addressBarAtBottom) 0 else dp(toolbarAddressHeight())
+        bottomMargin = dp(toolbarBottomHeight() + if (preferences.addressBarAtBottom) toolbarAddressHeight() else 0)
     }
 
     private fun buildTopBar(): View {
@@ -464,10 +511,7 @@ class MainActivity : Activity() {
         if (tab.url.startsWith("about:")) {
             root.removeView(homeSurface)
             homeSurface = buildHomeSurface()
-            root.addView(homeSurface, 1, anchoredParams(height = -1, gravity = Gravity.TOP).apply {
-                topMargin = dp(56)
-                bottomMargin = dp(68)
-            })
+            root.addView(homeSurface, 1, contentAnchoredParams())
             homeSurface.visibility = View.VISIBLE
             renderAddress(tab.url)
         } else {
@@ -475,8 +519,10 @@ class MainActivity : Activity() {
             val view = webViews[tab.id] ?: createWebView(tab).also { webViews[tab.id] = it }
             currentWebView = view
             webHost.addView(view, FrameLayout.LayoutParams(-1, -1))
+            view.visibility = if (tab.incognito && preferences.privateTabsLocked && !privateTabsUnlocked) View.GONE else View.VISIBLE
             if (view.url == null || view.url != tab.url) view.loadUrl(tab.url)
             renderAddress(tab.url)
+            if (view.visibility == View.GONE) showPrivateUnlock()
         }
         tabButton.text = store.tabs.size.toString()
         menuButton.text = if (tab.incognito) "◉" else "•••"
@@ -754,10 +800,15 @@ class MainActivity : Activity() {
         content.addView(searchTabs, marginParams(top = 14, height = 46))
 
         val selectedSpace = store.selectedSpace
-        val tabs = store.tabsInSpace(selectedSpace.id).sortedByDescending { it.lastActive }
+        val tabs = store.tabsInSpace(selectedSpace.id)
+            .filterNot { preferences.privateTabsLocked && it.incognito && it.id != store.selectedId }
+            .sortedByDescending { it.lastActive }
         val tabsList = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             clipToPadding = false
+        }
+        if (preferences.privateTabsLocked && store.tabsInSpace(selectedSpace.id).any { it.incognito }) {
+            content.addView(label("Private tabs are locked on this device.", 13f, muted), marginParams(top = 12))
         }
         if (tabs.isEmpty()) {
             tabsList.addView(label("No tabs in ${selectedSpace.name}.", 15f, muted), marginParams(top = 24))
@@ -861,6 +912,29 @@ class MainActivity : Activity() {
             .setNegativeButton("Close", null)
             .setNeutralButton("Clear") { _, _ -> store.clearArchived(); refreshTabOverlay() }
             .show()
+    }
+
+    private fun showPrivateUnlock() {
+        if (privateUnlockDialog?.isShowing == true) return
+        val keyguard = getSystemService(KeyguardManager::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && keyguard?.isKeyguardSecure == true) {
+            privateUnlockDialog = AlertDialog.Builder(this)
+                .setTitle("Unlock private tabs")
+                .setMessage("Use your device screen lock to view private tabs.")
+                .setNegativeButton("Go home") { _, _ -> goHome() }
+                .setPositiveButton("Unlock") { _, _ ->
+                    startActivityForResult(
+                        keyguard.createConfirmDeviceCredentialIntent("Unlock private tabs", "Confirm your device lock"),
+                        privateUnlockRequestCode,
+                    )
+                }
+                .create()
+            privateUnlockDialog?.show()
+        } else {
+            privateTabsUnlocked = true
+            currentWebView?.visibility = View.VISIBLE
+            Toast.makeText(this, "Set a device screen lock to protect private tabs", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun showMenu() {
@@ -1087,6 +1161,20 @@ class MainActivity : Activity() {
             preferences.desktopSite = enabled
             currentWebView?.settings?.userAgentString = if (enabled) desktopUserAgent else mobileUserAgent
             currentWebView?.reload()
+        })
+        content.addView(settingSwitch("Address bar at bottom", preferences.addressBarAtBottom) { enabled ->
+            preferences.addressBarAtBottom = enabled
+            applyContentInsets()
+            showSelectedTab()
+        })
+        content.addView(settingSwitch("Compact toolbar", preferences.compactToolbar) { enabled ->
+            preferences.compactToolbar = enabled
+            applyContentInsets()
+            showSelectedTab()
+        })
+        content.addView(settingSwitch("Lock private tabs", preferences.privateTabsLocked) { enabled ->
+            preferences.privateTabsLocked = enabled
+            refreshTabOverlay()
         })
         content.addView(settingSwitch("Dark appearance", preferences.darkAppearance) { enabled ->
             preferences.darkAppearance = enabled

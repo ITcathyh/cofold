@@ -29,10 +29,6 @@ class AppPreferences(context: Context) {
         get() = values.getBoolean("privateTabsLocked", false)
         set(value) = values.edit().putBoolean("privateTabsLocked", value).apply()
 
-    var searchSuggestionsEnabled: Boolean
-        get() = values.getBoolean("searchSuggestionsEnabled", true)
-        set(value) = values.edit().putBoolean("searchSuggestionsEnabled", value).apply()
-
     var onboardingShown: Boolean
         get() = values.getBoolean("onboardingShown", false)
         set(value) = values.edit().putBoolean("onboardingShown", value).apply()
