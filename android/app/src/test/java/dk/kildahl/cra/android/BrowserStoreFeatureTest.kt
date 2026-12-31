@@ -55,6 +55,15 @@ class BrowserStoreFeatureTest {
         assertTrue(store.readingList.isEmpty())
     }
 
+    @Test
+    fun invalidImportLeavesExistingBrowsingDataUntouched() {
+        val store = newStore()
+        store.addBookmark("https://example.com", "Example")
+
+        assertFalse(store.importData("{invalid"))
+        assertEquals(listOf("https://example.com"), store.bookmarks.map { it.url })
+    }
+
     private fun newStore(): BrowserStore {
         val directory = Files.createTempDirectory("cofold-store-test").toFile()
         val context = object : ContextWrapper(null as Context?) {

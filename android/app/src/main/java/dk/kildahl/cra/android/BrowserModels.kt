@@ -313,6 +313,13 @@ class BrowserStore(context: Context) {
     }
 
     fun importData(contents: String): Boolean {
+        val previousTabs = tabs.toList()
+        val previousArchived = archived.toList()
+        val previousSpaces = spaces.toList()
+        val previousHistory = history.toList()
+        val previousBookmarks = bookmarks.toList()
+        val previousReadingList = readingList.toList()
+        val previousSelectedId = selectedId
         return runCatching {
             val root = JSONObject(contents)
             val session = root.optJSONObject("session") ?: root
@@ -341,7 +348,22 @@ class BrowserStore(context: Context) {
             save()
             saveHistory()
             true
-        }.getOrDefault(false)
+        }.getOrElse {
+            tabs.clear()
+            tabs.addAll(previousTabs)
+            archived.clear()
+            archived.addAll(previousArchived)
+            spaces.clear()
+            spaces.addAll(previousSpaces)
+            history.clear()
+            history.addAll(previousHistory)
+            bookmarks.clear()
+            bookmarks.addAll(previousBookmarks)
+            readingList.clear()
+            readingList.addAll(previousReadingList)
+            selectedId = previousSelectedId
+            false
+        }
     }
 
     fun visibleTabs(): List<BrowserTab> = tabs.sortedWith(
