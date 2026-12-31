@@ -30,6 +30,10 @@ struct ImportedItem {
     var currentURL: String?
 }
 
+private func importedTabCount(_ items: [ImportedItem]) -> Int {
+    items.reduce(0) { $0 + ($1.isFolder ? importedTabCount($1.children) : 1) }
+}
+
 /// Arc's SidebarSplitViewData, by pane index (the panes' Arc ids don't come over).
 struct ImportedSplit: Equatable {
     var orientation: SplitOrientation = .horizontal
@@ -153,8 +157,7 @@ struct ImportPlan {
     var linksOnly: Bool { spaces.contains { $0.mergeInto != nil } }
 
     var tabCount: Int {
-        func count(_ items: [ImportedItem]) -> Int { items.reduce(0) { $0 + ($1.isFolder ? count($1.children) : 1) } }
-        return spaces.reduce(count(favorites)) { $0 + count($1.favorites) + count($1.pinned) + count($1.today) }
+        return spaces.reduce(importedTabCount(favorites)) { $0 + importedTabCount($1.favorites) + importedTabCount($1.pinned) + importedTabCount($1.today) }
     }
     var folderCount: Int {
         func count(_ items: [ImportedItem]) -> Int { items.reduce(0) { $0 + ($1.isFolder ? ($1.split == nil ? 1 : 0) + count($1.children) : 0) } }
@@ -190,8 +193,7 @@ struct ImportPlan {
 
 extension ImportedSpace {
     var itemCount: Int {
-        func count(_ items: [ImportedItem]) -> Int { items.reduce(0) { $0 + ($1.isFolder ? count($1.children) : 1) } }
-        return count(pinned) + count(today)
+        importedTabCount(pinned) + importedTabCount(today)
     }
 }
 

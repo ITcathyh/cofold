@@ -236,12 +236,16 @@ public enum HomePage {
     /// until white reads at 4.5:1 (about 0.59 over white).
     public static let dimmedCard = (ink: 18.0 / 255, alpha: 0.5)
 
+    private static func mean(_ colors: [String]) -> (r: Double, g: Double, b: Double)? {
+        let parts = colors.compactMap(HexColor.components)
+        guard !parts.isEmpty else { return nil }
+        let n = Double(parts.count)
+        return (parts.map(\.r).reduce(0, +) / n, parts.map(\.g).reduce(0, +) / n, parts.map(\.b).reduce(0, +) / n)
+    }
+
     /// How much of the dimmed card's ink lies over the space's colours: half, or more where white text needs it.
     public static func dimmedAlpha(colors: [String]) -> Double {
-        let parts = colors.compactMap(HexColor.components)
-        guard !parts.isEmpty else { return dimmedCard.alpha }
-        let n = Double(parts.count)
-        let mean = (parts.map(\.r).reduce(0, +) / n, parts.map(\.g).reduce(0, +) / n, parts.map(\.b).reduce(0, +) / n)
+        guard let mean = mean(colors) else { return dimmedCard.alpha }
         var a = dimmedCard.alpha
         while a < 0.9 {
             let ink = dimmedCard.ink
@@ -279,10 +283,7 @@ public enum HomePage {
     /// The card's ground as drawn: the theme's colours (their mean) under the card's white veil, or under the dimmed
     /// card's dark one.
     public static func ground(colors: [String], appearanceLight: Bool, dimmed: Bool = false) -> AskOnPageTone.RGB {
-        let parts = colors.compactMap(HexColor.components)
-        guard !parts.isEmpty else { return (0.5, 0.5, 0.5) }
-        let n = Double(parts.count)
-        let mean = (parts.map(\.r).reduce(0, +) / n, parts.map(\.g).reduce(0, +) / n, parts.map(\.b).reduce(0, +) / n)
+        guard let mean = mean(colors) else { return (0.5, 0.5, 0.5) }
         if dimmed && !appearanceLight {
             let a = dimmedAlpha(colors: colors), ink = dimmedCard.ink
             return (mean.0 * (1 - a) + ink * a, mean.1 * (1 - a) + ink * a, mean.2 * (1 - a) + ink * a)

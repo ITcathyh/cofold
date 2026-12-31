@@ -13,6 +13,10 @@ enum ChromiumFilterLists {
     static var directory: URL { AppPaths.supportDir.appendingPathComponent("NetworkFilters", isDirectory: true) }
     static var available = false // set once before Chromium starts
 
+    static func frameSize<C: Collection>(_ bytes: C) -> Int where C.Element == UInt8 {
+        bytes.enumerated().reduce(0) { $0 | (Int($1.element) << (8 * $1.offset)) }
+    }
+
     @MainActor static var wakeBrowsersProvider: (() -> [CraBrowser])?
     @MainActor static var onDeferredBrowserWake: (() -> Void)?
     @MainActor private static var latestRevision: String?
@@ -276,7 +280,7 @@ enum ChromiumFilterLists {
             return data
         }
         while let header = read(4) {
-            let size = header.enumerated().reduce(0) { $0 | (Int($1.element) << (8 * $1.offset)) }
+            let size = frameSize(header)
             guard (1...4096).contains(size), let payload = read(size) else { break }
             guard let reply = (try? JSONSerialization.jsonObject(with: payload)) as? [String: Any] else { continue }
             if let revision = reply["applied"] as? String, UUID(uuidString: revision) != nil {

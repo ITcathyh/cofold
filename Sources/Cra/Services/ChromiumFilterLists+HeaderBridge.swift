@@ -384,7 +384,7 @@ extension ChromiumFilterLists {
             }
         }
         while client.readBuffer.count >= 4 {
-            let size = client.readBuffer.prefix(4).enumerated().reduce(0) { $0 | (Int($1.element) << (8 * $1.offset)) }
+            let size = frameSize(client.readBuffer.prefix(4))
             guard (1...65_536).contains(size) else {
                 disconnectClient(id)
                 return
@@ -558,7 +558,7 @@ extension ChromiumFilterLists {
                 return data
             }
             while let header = readExact(4) {
-                let size = header.enumerated().reduce(0) { $0 | (Int($1.element) << (8 * $1.offset)) }
+                let size = frameSize(header)
                 guard (1...(8 * 1024 * 1024)).contains(size), let payload = readExact(size) else { return }
                 if let obj = (try? JSONSerialization.jsonObject(with: payload)) as? [String: Any],
                    let revision = obj["headerRevision"] as? String, UUID(uuidString: revision) != nil {

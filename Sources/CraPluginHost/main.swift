@@ -427,18 +427,12 @@ private func replCheckDepth(_ value: Any, depth: Int, maxDepth: Int) -> Bool {
     if let dict = value as? [String: Any] {
         let next = depth + 1
         if next > maxDepth { return false }
-        for item in dict.values {
-            if !replCheckDepth(item, depth: next, maxDepth: maxDepth) { return false }
-        }
-        return true
+        return dict.values.allSatisfy { replCheckDepth($0, depth: next, maxDepth: maxDepth) }
     }
     if let array = value as? [Any] {
         let next = depth + 1
         if next > maxDepth { return false }
-        for item in array {
-            if !replCheckDepth(item, depth: next, maxDepth: maxDepth) { return false }
-        }
-        return true
+        return array.allSatisfy { replCheckDepth($0, depth: next, maxDepth: maxDepth) }
     }
     return false
 }

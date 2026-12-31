@@ -72,7 +72,7 @@ public struct MCPProfileAccess: Equatable, Sendable {
     /// kept profiles (nil) can't tell whose it was, so only All profiles shows it.
     public func allowsVisit(in profiles: [String]?) -> Bool {
         guard let allowed else { return true }
-        return profiles.map { !allowed.isDisjoint(with: $0) } ?? false
+        return profiles?.contains { allowed.contains($0) } ?? false
     }
 
     /// All profiles checked or unchecked. Unchecking keeps the selection it replaced, else every profile there is now

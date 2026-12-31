@@ -356,7 +356,7 @@ enum SyncedSidebar {
            manager.fileExists(atPath: folder.appendingPathComponent(SettingsSync.placeholderName(for: SettingsSync.settingsName)).path) {
             try? manager.startDownloadingUbiquitousItem(at: settings)
         }
-        return found(document, handled: Set(manifest.map { Array($0.phonePinsHandled.keys) } ?? []), in: pins,
+        return found(document, handled: manifest.map { Set($0.phonePinsHandled.keys) } ?? [], in: pins,
                      moreFolderIcons: MobileSpaces.macMoreFolderIcons(settings: coordinatedRead(settings)))
     }
 

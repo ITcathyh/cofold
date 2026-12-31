@@ -77,7 +77,7 @@ enum BrowseForMe {
         guard let (data, response) = try? await session.data(from: url), let http = response as? HTTPURLResponse,
               (200..<300).contains(http.statusCode) else { return nil }
         let clipped = data.prefix(LinkSummaryContent.maxHTMLLength)
-        return String(data: clipped, encoding: .utf8) ?? String(decoding: clipped, as: UTF8.self)
+        return String(decoding: clipped, as: UTF8.self)
     }
 
     /// Runs the whole thing for `request`, reporting each step on the main actor.
