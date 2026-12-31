@@ -341,7 +341,7 @@ class MainActivity : Activity() {
         quickActions.addView(privateTab, LinearLayout.LayoutParams(0, dp(44), 1f))
         quickActions.addView(openTabs, marginParams(start = 8, width = 0, height = 44).apply { weight = 1f })
         content.addView(quickActions, marginParams(top = 12, height = 44))
-        content.addView(label("Private by default", 13f, muted), marginParams(top = 18))
+        content.addView(label("Privacy controls stay on this device", 13f, muted), marginParams(top = 18))
 
         content.addView(label("Spaces", 18f, ink), marginParams(top = 32))
         val spaceScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
