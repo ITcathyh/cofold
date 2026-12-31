@@ -767,7 +767,7 @@ class MainActivity : Activity() {
                 (view.parent as? ViewGroup)?.removeView(view)
                 webHost.addView(view, FrameLayout.LayoutParams(-1, -1))
             }
-            view.loadUrl(destination)
+            if (view.url != destination) view.loadUrl(destination)
             renderAddress(destination)
         } else {
             openExternal(destination)
