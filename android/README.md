@@ -29,8 +29,15 @@ cd ..
 scripts/android-e2e.sh
 ```
 
-The E2E script starts a local fixture server, installs the APK on the selected
-ADB device and drives the real UI through the same address field, tab switcher,
-Spaces, private-tab, download, navigation, history and export paths a user uses.
+Use a disposable English-language emulator for `scripts/android-e2e.sh`. It
+installs the APK, clears Cofold data on the selected device and starts a local
+fixture server. Set `CRA_ANDROID_DEVICE` to the emulator serial and
+`CRA_ANDROID_APK` to test an APK from another build directory. The script checks
+incoming links, switching spaces, private tabs, close and undo, reading mode,
+saved pages, history, a real download, back navigation and the export picker.
+
+Run `python3 -m unittest discover -s android/e2e` for the UI driver's checks.
+With Chrome and `playwright-core` available, `node android/e2e/test_reader.cjs`
+checks reading position, font changes and restoring the original document.
 
 The app package is `dk.kildahl.cra.android`. The first Android release deliberately has no account, sync service or analytics SDK. A future device-to-Mac sync can be added behind a local export/import contract once the Android data model has settled.

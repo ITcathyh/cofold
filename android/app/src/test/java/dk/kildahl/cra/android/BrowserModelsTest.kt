@@ -19,6 +19,13 @@ class BrowserModelsTest {
     }
 
     @Test
+    fun chineseKeyboardPunctuationInAnAddressDoesNotTurnItIntoASearch() {
+        assertEquals("https://example.com/Start", BrowserSearch.destination("HTTPS：／／example。com／Start"))
+        assertEquals("http://localhost:8010/test.html", BrowserSearch.destination("HTTP：／／localhost：8010／test。html"))
+        assertTrue(BrowserSearch.destination("今天。明天").endsWith("%E4%BB%8A%E5%A4%A9%E3%80%82%E6%98%8E%E5%A4%A9"))
+    }
+
+    @Test
     fun bareDomainGetsHttps() {
         assertEquals("https://example.com", BrowserSearch.destination("example.com"))
     }

@@ -1,0 +1,5 @@
+<resources>
+    <string name="reader_exit">Exit</string>
+    <string name="reader_smaller">Decrease font size</string>
+    <string name="reader_larger">Increase font size</string>
+</resources>

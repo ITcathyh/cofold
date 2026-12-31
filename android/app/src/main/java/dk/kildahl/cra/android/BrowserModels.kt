@@ -35,6 +35,8 @@ data class BrowserSpace(
     }
 }
 
+data class AddressSuggestion(val url: String, val title: String, val tab: BrowserTab?, val bookmark: Boolean)
+
 data class HistoryEntry(
     val url: String,
     val title: String,
@@ -65,7 +67,15 @@ object BrowserSearch {
         if (value.isEmpty()) return homeUrl
         if (value == homeUrl || value.startsWith("about:")) return value
         if (value.startsWith("javascript:", ignoreCase = true)) return homeUrl
-        val withScheme = if (value.contains("://")) value else "https://$value"
+        // A Chinese keyboard can insert full-width punctuation into an otherwise valid address.
+        val address = if (value.contains("://")) value else value.replace('。', '.').replace('．', '.')
+            .replace('：', ':').replace('／', '/')
+        val withScheme = when {
+            address.startsWith("https://", true) -> "https://" + address.substring(8)
+            address.startsWith("http://", true) -> "http://" + address.substring(7)
+            address.contains("://") -> address
+            else -> "https://$address"
+        }
         val parsed = runCatching { URI(withScheme) }.getOrNull()
         val looksLikeHost = parsed?.host?.contains('.') == true ||
             parsed?.host?.equals("localhost", ignoreCase = true) == true
@@ -92,6 +102,7 @@ class BrowserStore(context: Context) {
     val readingList: MutableList<ReadingListEntry> = mutableListOf()
     var selectedId: String? = null
         private set
+    private var regularSelection: String? = null
     private var lastSessionPayload: String? = null
     private var lastHistoryPayload: String? = null
     private val saveExecutor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { runnable ->
@@ -164,6 +175,51 @@ class BrowserStore(context: Context) {
             changed = true
         }
         if (changed) scheduleSessionSave()
+    }
+
+    fun pages(spaceId: String, privateMode: Boolean): List<BrowserTab> = tabs.filter {
+        !it.url.startsWith("about:") && it.incognito == privateMode && (privateMode || it.spaceId == spaceId)
+    }
+
+    // A space without pages has a reusable start tab, never a moved copy of the previous page.
+    fun enterSpace(spaceId: String, privateMode: Boolean): BrowserTab {
+        val candidates = pages(spaceId, privateMode)
+        val target = candidates.firstOrNull { it.id == selectedId } ?: candidates.maxByOrNull { it.lastActive }
+            ?: tabs.firstOrNull { it.spaceId == spaceId && it.incognito == privateMode && it.url == BrowserSearch.homeUrl }
+        return target?.let { select(it.id) } ?: open(incognito = privateMode, spaceId = spaceId)
+    }
+
+    fun switchPrivacy(): BrowserTab {
+        if (selected?.incognito == true) {
+            return regularSelection?.let(::select) ?: enterSpace(selectedSpace.id, false)
+        }
+        regularSelection = selectedId
+        return enterSpace(selectedSpace.id, true)
+    }
+
+    fun suggestions(query: String, privateMode: Boolean): List<AddressSuggestion> {
+        val seen = mutableSetOf<String>()
+        val spaceId = selectedSpace.id
+        val results = mutableListOf<AddressSuggestion>()
+        val term = query.trim()
+        fun add(url: String, title: String, tab: BrowserTab? = null, bookmark: Boolean = false) {
+            if (results.size >= 6 || url.startsWith("about:") || url in seen) return
+            if (title.contains(term, true) || url.contains(term, true)) {
+                seen += url
+                results += AddressSuggestion(url, title, tab, bookmark)
+            }
+        }
+        tabs.filter { it.incognito == privateMode }
+            .sortedWith(compareByDescending<BrowserTab> { it.spaceId == spaceId }.thenByDescending { it.lastActive })
+            .forEach { add(it.url, it.title, it) }
+        if (!privateMode) {
+            bookmarks.forEach { add(it.url, it.title, bookmark = true) }
+            for (entry in history) {
+                if (results.size >= 6) break
+                add(entry.url, entry.title)
+            }
+        }
+        return results
     }
 
     fun togglePinned(id: String) {
@@ -326,6 +382,24 @@ class BrowserStore(context: Context) {
         history.add(0, HistoryEntry(url, normalizedTitle))
         while (history.size > 500) history.removeAt(history.lastIndex)
         scheduleHistorySave()
+    }
+
+    fun removeHistory(url: String) {
+        if (history.removeAll { it.url == url }) saveHistory()
+    }
+
+    fun removeArchived(id: String) {
+        if (archived.removeAll { it.id == id }) save()
+    }
+
+    fun clearBookmarks() {
+        bookmarks.clear()
+        save()
+    }
+
+    fun clearReadingList() {
+        readingList.clear()
+        save()
     }
 
     fun clearHistory() {
@@ -559,7 +633,7 @@ class BrowserStore(context: Context) {
     }
 
     private fun sessionJson(): JSONObject {
-        return JSONObject().put("selectedId", selectedId)
+        return JSONObject().put("selectedId", if (selected?.incognito == true) regularSelection else selectedId)
                 .put("spaces", spaces.toJson { space ->
                     JSONObject().put("id", space.id).put("name", space.name).put("color", space.color)
                 })

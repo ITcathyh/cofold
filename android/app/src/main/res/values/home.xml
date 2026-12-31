@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_regular">Regular browsing</string>
+    <string name="home_private">Private browsing</string>
+    <string name="home_private_title">No browsing history</string>
+    <string name="home_private_detail">Private tabs stay out of your history and archive. Websites and your network provider may still see your activity.</string>
+    <string name="home_pinned">Pinned</string>
+    <string name="home_continue">Continue browsing</string>
+    <string name="home_all">See all</string>
+    <string name="home_empty">Your recently visited pages will appear here.</string>
+    <string name="home_just_now">Just now</string>
+    <string name="home_visit">%1$s · %2$s</string>
+</resources>

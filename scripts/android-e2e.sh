@@ -16,4 +16,5 @@ trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT INT TERM
 
 sleep 1
 python3 "$FIXTURE/run_e2e.py" --url "http://$HOST:$PORT/fixture.html" \
+  --package "${CRA_ANDROID_PACKAGE:-dk.kildahl.cra.android}" \
   --apk "${CRA_ANDROID_APK:-$ROOT/android/app/build/outputs/apk/debug/app-debug.apk}"

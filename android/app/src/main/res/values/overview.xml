@@ -1,0 +1,10 @@
+<resources>
+    <string name="overview_open">Open tab</string>
+    <string name="overview_search">Search this space</string>
+    <string name="overview_end_search">End search</string>
+    <string name="overview_no_matches">No matching tabs</string>
+    <string name="overview_other_words">Try another word in the title or address.</string>
+    <string name="overview_empty">No tabs in this space</string>
+    <string name="overview_empty_private">No private tabs</string>
+    <string name="overview_start">Tap + below to start browsing.</string>
+</resources>

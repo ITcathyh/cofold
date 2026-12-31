@@ -12,6 +12,7 @@ import subprocess
 import sys
 import time
 import xml.etree.ElementTree as ElementTree
+from urllib.parse import urljoin
 
 
 def run(*args, check=True, capture=True):
@@ -43,7 +44,7 @@ def dump_ui():
     raise AssertionError(f"unable to read UI dump: {last_error}")
 
 
-def nodes(root, text=None, description=None, class_name=None):
+def nodes(root, text=None, description=None, class_name=None, focused=False):
     matches = []
     for node in root.iter("node"):
         actual_text = node.attrib.get("text", "")
@@ -54,63 +55,63 @@ def nodes(root, text=None, description=None, class_name=None):
             continue
         if class_name is not None and node.attrib.get("class") != class_name:
             continue
+        if focused and node.get("focused") != "true":
+            continue
         matches.append(node)
     return matches
 
 
+def bounds(node):
+    return [int(value) for value in node.attrib["bounds"].strip("[]").replace("][", ",").split(",")]
+
+
 def tap_node(node):
-    left, top, right, bottom = [int(value) for value in node.attrib["bounds"].replace("][", ",").replace("[", "").replace("]", "").split(",")]
+    left, top, right, bottom = bounds(node)
     run("shell", "input", "tap", str((left + right) // 2), str((top + bottom) // 2))
 
 
-def tap_text(text, timeout=10):
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        matches = nodes(dump_ui(), text=text)
-        if matches:
-            tap_node(matches[0])
-            return
-        time.sleep(0.3)
-    raise AssertionError(f"text not found: {text}")
-
-
-def tap_description(description, timeout=10):
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        matches = nodes(dump_ui(), description=description)
-        if matches:
-            tap_node(matches[0])
-            return
-        time.sleep(0.3)
-    raise AssertionError(f"content description not found: {description}")
-
-
-def assert_text(text, timeout=10):
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        if nodes(dump_ui(), text=text):
-            return
-        time.sleep(0.3)
-    raise AssertionError(f"text not found: {text}")
-
-
-def assert_text_contains(text, timeout=10):
-    deadline = time.time() + timeout
-    expected = text.casefold()
-    while time.time() < deadline:
+def wait_ui(*texts, description=None, absent=(), field=False, scroll=False):
+    # Match the whole screen in one dump. A second dump can outlast the Undo button.
+    deadline = time.monotonic() + 30
+    while True:
         root = dump_ui()
-        if any(expected in " ".join(node.attrib.get("text", "").split()).casefold() for node in root.iter("node")):
-            return
+        if nodes(root, text="Start browsing"):
+            raise AssertionError("welcome dialog blocked the first external link")
+        missing = [text for text in texts if not nodes(root, text=text)]
+        if description and not nodes(root, description=description):
+            missing.append(f"content description {description}")
+        if field and not nodes(root, class_name="android.widget.EditText", focused=True):
+            missing.append("focused input")
+        if not missing:
+            for text in absent:
+                if nodes(root, text=text):
+                    raise AssertionError(f"unexpected text: {text}")
+            return root
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"not found: {', '.join(missing)}")
+        sheets = nodes(root, class_name="android.widget.ScrollView") if scroll else []
+        if sheets:
+            left, top, right, bottom = bounds(sheets[0])
+            x = str((left + right) // 2)
+            margin = (bottom - top) // 4
+            run("shell", "input", "swipe", x, str(bottom - margin), x, str(top + margin), "350")
         time.sleep(0.3)
-    raise AssertionError(f"text not found: {text}")
+
+
+def tap_text(text, *texts, **options):
+    root = wait_ui(text, *texts, **options)
+    tap_node(nodes(root, text=text)[0])
+
+
+def tap_description(description, *texts, **options):
+    root = wait_ui(*texts, description=description, **options)
+    tap_node(nodes(root, description=description)[0])
 
 
 def type_address(url):
-    matches = nodes(dump_ui(), class_name="android.widget.EditText")
-    if not matches:
-        raise AssertionError("address field not found")
-    tap_node(matches[0])
-    current_text = matches[0].attrib.get("text", "")
+    root = wait_ui(field=True)
+    field = nodes(root, class_name="android.widget.EditText", focused=True)[0]
+    current_text = field.get("text", "")
     run("shell", "input", "keyevent", "KEYCODE_MOVE_END")
     if current_text:
         run("shell", "input", "keyevent", *("KEYCODE_DEL",) * len(current_text))
@@ -118,8 +119,12 @@ def type_address(url):
     run("shell", "input", "keyevent", "KEYCODE_ENTER")
 
 
-def wait_for_page(text):
-    assert_text(text, timeout=20)
+def check_library(section, *titles, absent=()):
+    tap_description("Menu")
+    tap_text("Library", scroll=True)
+    tap_text(section, scroll=True)
+    wait_ui(section, *titles, absent=absent)
+    run("shell", "input", "keyevent", "KEYCODE_BACK")
 
 
 def main():
@@ -135,67 +140,68 @@ def main():
     run("push", args.apk, "/data/local/tmp/cofold-e2e.apk")
     run("shell", "pm", "install", "-r", "/data/local/tmp/cofold-e2e.apk")
     run("shell", "pm", "clear", args.package)
-    run("shell", "am", "start", "-W", "-n", f"{args.package}/.MainActivity", "-a", "android.intent.action.VIEW", "-d", args.url)
-    tap_text("Start browsing", timeout=15)
-    wait_for_page("Cofold Fixture")
-
-    tap_description("Tabs")
-    assert_text("Tabs")
-    tap_text("Done")
+    run("shell", "am", "start", "-W", "-n", f"{args.package}/dk.kildahl.cra.android.MainActivity", "-a", "android.intent.action.VIEW", "-d", args.url)
+    tap_description("Tabs", "Cofold Fixture", "fixture-ready")
+    tap_text("Done", "Tabs", "Today", "Cofold Fixture")
 
     tap_description("Menu")
-    tap_text("New private tab")
-    tap_description("Tabs")
-    assert_text_contains("Private tab")
-    tap_text("Done")
+    tap_text("New private tab", scroll=True)
+    tap_text("Cancel", field=True)
+    tap_text("Search or enter address", "Private browsing", absent=("Cofold Fixture",))
+    type_address(urljoin(args.url, "second.html"))
+    tap_description("Tabs", "Cofold Second", "Back to fixture")
+    tap_description("Regular tabs", "Private tabs", "Cofold Second", absent=("Cofold Fixture",))
 
-    tap_description("Menu")
-    tap_text("Spaces")
-    tap_text("New space")
-    matches = nodes(dump_ui(), class_name="android.widget.EditText")
-    if not matches:
-        raise AssertionError("space name field not found")
-    tap_node(matches[0])
+    tap_description("Close tab", "Tabs", "Today", "Cofold Fixture", absent=("Cofold Second",))
+    tap_text("Undo", "No tabs in this space", absent=("Cofold Fixture",))
+    tap_description("New space", "Today", "Cofold Fixture")
+    wait_ui("Create", field=True)
     run("shell", "input", "text", "Research")
-    tap_text("Create")
-    assert_text("Research")
+    tap_text("Create", "Research")
+    tap_text("Today", "Research", "No tabs in this space", absent=("Cofold Fixture",))
+    tap_text("Research", "Cofold Fixture")
+    tap_description("Private tabs", "No tabs in this space")
+    tap_description("Regular tabs", "Cofold Second")
+    tap_text("Done", "No tabs in this space", absent=("Cofold Fixture",))
 
-    type_address(args.url)
-    wait_for_page("Cofold Fixture")
+    tap_text("Search or enter address", "Cofold")
+    type_address(args.url + "?space=research")
+    tap_description("Menu", "Cofold Fixture", "fixture-ready")
+    tap_description("Reader mode")
+    tap_description("Increase font size", "Reader mode")
+    tap_description("Exit reader", "Reader mode")
+    tap_description("Menu", "Cofold Fixture", "fixture-ready")
+    tap_description("Add bookmark")
+    check_library("Bookmarks", "Cofold Fixture")
 
     tap_description("Menu")
-    tap_text("Add bookmark")
-    tap_description("Menu")
-    tap_text("Bookmarks")
-    assert_text("Cofold Fixture")
-    run("shell", "input", "keyevent", "KEYCODE_BACK")
+    tap_description("Add to reading list")
+    check_library("Reading list", "Cofold Fixture")
+    check_library("History", "Cofold Fixture", absent=("Cofold Second",))
 
-    tap_description("Menu")
-    tap_text("Add to reading list")
-    tap_description("Menu")
-    tap_text("Reading list")
-    assert_text("Cofold Fixture")
-    run("shell", "input", "keyevent", "KEYCODE_BACK")
+    def downloaded_files():
+        files = run("shell", "find", "/sdcard/Download", "-name", "'cofold-fixture*.txt'", check=False).stdout
+        return set(files.splitlines())
 
+    before = downloaded_files()
     tap_text("Download fixture")
-    time.sleep(3)
-    download = run("shell", "find", "/sdcard/Download", "-name", "cofold-fixture.txt", check=False).stdout
-    if "cofold-fixture.txt" not in download:
-        raise AssertionError(f"download missing\n{download}")
+    deadline = time.monotonic() + 30
+    while True:
+        download = downloaded_files() - before
+        if any("cofold-download-ok" in run("shell", "cat", shlex.quote(path), check=False).stdout for path in download):
+            break
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"download missing\n{download}")
+        time.sleep(0.5)
 
     tap_text("Open second page")
-    wait_for_page("Cofold Second")
-    tap_description("Back")
-    wait_for_page("Cofold Fixture")
+    tap_description("Back", "Cofold Second", "Back to fixture")
+    wait_ui("Cofold Fixture", "fixture-ready")
+    check_library("History", "Cofold Fixture", "Cofold Second")
 
     tap_description("Menu")
-    tap_text("History")
-    assert_text("Cofold Fixture")
-    run("shell", "input", "keyevent", "KEYCODE_BACK")
-
-    tap_description("Menu")
-    tap_text("Settings")
-    tap_text("Export browsing data")
+    tap_text("Settings", scroll=True)
+    tap_description("Export browsing data", "Set as default browser", scroll=True)
     run("shell", "input", "keyevent", "KEYCODE_BACK")
 
     print("ANDROID_E2E_PASS")

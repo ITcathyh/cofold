@@ -18,7 +18,7 @@ class AppPreferences(context: Context) {
         set(value) = values.edit().putBoolean("desktopSite", value).apply()
 
     var addressBarAtBottom: Boolean
-        get() = values.getBoolean("addressBarAtBottom", false)
+        get() = values.getBoolean("addressBarAtBottom", true)
         set(value) = values.edit().putBoolean("addressBarAtBottom", value).apply()
 
     var compactToolbar: Boolean
@@ -28,8 +28,4 @@ class AppPreferences(context: Context) {
     var privateTabsLocked: Boolean
         get() = values.getBoolean("privateTabsLocked", false)
         set(value) = values.edit().putBoolean("privateTabsLocked", value).apply()
-
-    var onboardingShown: Boolean
-        get() = values.getBoolean("onboardingShown", false)
-        set(value) = values.edit().putBoolean("onboardingShown", value).apply()
 }
