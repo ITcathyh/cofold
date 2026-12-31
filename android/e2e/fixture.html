@@ -8,6 +8,17 @@
 <a id="second" href="/second.html">Open second page</a>
 <a id="download" download="cofold-fixture.txt" href="/cofold-fixture.txt">Download fixture</a>
 <button id="state" onclick="document.getElementById('status').textContent='button-used'">Use fixture button</button>
+<button onclick="requestLocation()">Request location</button>
+<script>
+function requestLocation() {
+    const status = document.getElementById('status');
+    status.textContent = 'locating';
+    navigator.geolocation.getCurrentPosition(
+        () => status.textContent = 'location received',
+        error => status.textContent = 'location error ' + error.code
+    );
+}
+</script>
 </main>
 </body>
 </html>

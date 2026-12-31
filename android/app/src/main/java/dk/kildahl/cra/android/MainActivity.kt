@@ -47,6 +47,7 @@ class MainActivity : Activity() {
         const val webPermissionRequestCode = 2005
         const val privateUnlockRequestCode = 2006
         const val disableLockRequestCode = 2007
+        const val locationRequestCode = 2008
     }
 
     internal lateinit var store: BrowserStore
@@ -86,6 +87,7 @@ class MainActivity : Activity() {
     private var privateUnlockDialog: AlertDialog? = null
     private var pendingFilePicker: android.webkit.ValueCallback<Array<Uri>>? = null
     private var pendingWebPermission: android.webkit.PermissionRequest? = null
+    private var pendingLocation: ((Boolean) -> Unit)? = null
     private var mobileUserAgent = ""
     private val desktopUserAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131 Safari/537.36"
 
@@ -192,7 +194,12 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == webPermissionRequestCode) {
+        if (requestCode == locationRequestCode) {
+            val finish = pendingLocation
+            pendingLocation = null
+            // Android can grant approximate location while denying precise location.
+            finish?.invoke(grantResults.any { it == android.content.pm.PackageManager.PERMISSION_GRANTED })
+        } else if (requestCode == webPermissionRequestCode) {
             val request = pendingWebPermission
             pendingWebPermission = null
             if (request != null && grantResults.isNotEmpty() && grantResults.all { it == android.content.pm.PackageManager.PERMISSION_GRANTED }) {
@@ -745,13 +752,30 @@ class MainActivity : Activity() {
                 callback: android.webkit.GeolocationPermissions.Callback,
             ) {
                 runOnUiThread {
-                    if (!isOpen() || view !== currentWebView) return@runOnUiThread callback.invoke(origin, false, false)
+                    if (!isOpen() || view !== currentWebView || pendingLocation != null) {
+                        return@runOnUiThread callback.invoke(origin, false, false)
+                    }
+                    val page = view.url
+                    fun active() = isOpen() && view === currentWebView && view.url == page
+                    fun finish(allowed: Boolean) {
+                        if (isOpen()) callback.invoke(origin, allowed && active(), false)
+                    }
                     AlertDialog.Builder(this@MainActivity)
                         .setTitle(getString(R.string.ask_location))
                         .setMessage(origin)
-                        .setNegativeButton(getString(R.string.deny)) { _, _ -> callback.invoke(origin, false, false) }
-                        .setPositiveButton(getString(R.string.allow)) { _, _ -> callback.invoke(origin, true, false) }
-                        .setOnCancelListener { callback.invoke(origin, false, false) }
+                        .setNegativeButton(getString(R.string.deny)) { _, _ -> finish(false) }
+                        .setPositiveButton(getString(R.string.allow)) { _, _ ->
+                            val coarse = android.Manifest.permission.ACCESS_COARSE_LOCATION
+                            when {
+                                !active() || pendingLocation != null -> finish(false)
+                                checkSelfPermission(coarse) == android.content.pm.PackageManager.PERMISSION_GRANTED -> finish(true)
+                                else -> {
+                                    pendingLocation = ::finish
+                                    requestPermissions(arrayOf(coarse, android.Manifest.permission.ACCESS_FINE_LOCATION), locationRequestCode)
+                                }
+                            }
+                        }
+                        .setOnCancelListener { finish(false) }
                         .show()
                 }
             }

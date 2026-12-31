@@ -34,7 +34,23 @@ installs the APK, clears Cofold data on the selected device and starts a local
 fixture server. Set `CRA_ANDROID_DEVICE` to the emulator serial and
 `CRA_ANDROID_APK` to test an APK from another build directory. The script checks
 incoming links, switching spaces, private tabs, close and undo, reading mode,
-saved pages, history, a real download, back navigation and the export picker.
+saved pages, history, a real download, back navigation, the export picker and
+denying or cancelling a location request.
+
+To verify a successful approximate location fix, use a fresh Android 15
+emulator with `ANDROID_SERIAL` set to that emulator. The following commands
+temporarily replace its fused location provider with a test provider.
+
+```sh
+(
+  set -e
+  adb shell appops set com.android.shell android:mock_location allow
+  trap 'adb shell cmd location providers remove-test-provider fused; adb shell appops set com.android.shell android:mock_location default' EXIT
+  adb shell cmd location providers add-test-provider fused
+  adb shell cmd location providers set-test-provider-enabled fused true
+  CRA_ANDROID_E2E_MOCK_LOCATION=1 scripts/android-e2e.sh
+)
+```
 
 Run `python3 -m unittest discover -s android/e2e` for the UI driver's checks.
 With Chrome and `playwright-core` available, `node android/e2e/test_reader.cjs`

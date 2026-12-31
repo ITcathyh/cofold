@@ -7,6 +7,7 @@ as a user tap.
 """
 
 import argparse
+import os
 import shlex
 import subprocess
 import sys
@@ -127,6 +128,34 @@ def check_library(section, *titles, absent=()):
     run("shell", "input", "keyevent", "KEYCODE_BACK")
 
 
+def check_location(port):
+    # WebView requires a secure origin for geolocation. Loopback qualifies.
+    local_port = run("reverse", "tcp:0", f"tcp:{port}").stdout.strip()
+    try:
+        tap_description("Edit address")
+        type_address(f"http://127.0.0.1:{local_port}/fixture.html")
+        tap_text("Request location", "fixture-ready", "127.0.0.1")
+        tap_text("Deny", "Share your location?")
+        tap_text("Request location", "location error 1")
+        tap_text("Allow", "Share your location?")
+        wait_ui("While using the app")
+        run("shell", "input", "keyevent", "KEYCODE_BACK")
+        wait_ui("location error 1")
+        if os.environ.get("CRA_ANDROID_E2E_MOCK_LOCATION") == "1":
+            tap_text("Request location")
+            tap_text("Allow", "Share your location?")
+            tap_text("Approximate", "While using the app")
+            tap_text("While using the app")
+            run("shell", "cmd", "location", "providers", "set-test-provider-location",
+                "fused", "--location", "37.422,-122.084", "--accuracy", "15")
+            wait_ui("location received")
+            tap_text("Request location")
+            tap_text("Deny", "Share your location?")
+            wait_ui("location error 1")
+    finally:
+        run("reverse", "--remove", f"tcp:{local_port}")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--url", required=True)
@@ -220,6 +249,7 @@ def main():
     tap_description("Export browsing data", "Set as default browser", scroll=True)
     run("shell", "input", "keyevent", "KEYCODE_BACK")
 
+    check_location(urlsplit(args.url).port or 80)
     print("ANDROID_E2E_PASS")
 
 
