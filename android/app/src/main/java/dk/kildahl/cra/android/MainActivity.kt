@@ -161,6 +161,7 @@ class MainActivity : Activity() {
         currentWebView?.let { view ->
             store.update(view.tag as? String ?: return, view.url, view.title)
         }
+        store.flushSaves()
     }
 
     override fun onResume() {

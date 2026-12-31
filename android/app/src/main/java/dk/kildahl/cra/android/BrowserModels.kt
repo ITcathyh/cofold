@@ -6,6 +6,10 @@ import java.net.URI
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.UUID
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -88,14 +92,33 @@ class BrowserStore(context: Context) {
     val readingList: MutableList<ReadingListEntry> = mutableListOf()
     var selectedId: String? = null
         private set
+    private var lastSessionPayload: String? = null
+    private var lastHistoryPayload: String? = null
+    private val saveExecutor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { runnable ->
+        Thread(runnable, "CofoldStoreSave").apply { isDaemon = true }
+    }
+    private val saveLock = Any()
+    private var pendingSave: ScheduledFuture<*>? = null
+    private var pendingSessionPayload: String? = null
+    private var pendingHistoryPayload: String? = null
 
     init {
         directory.mkdirs()
+        var needsSessionSave = !sessionFile.exists()
         load()
-        if (spaces.isEmpty()) spaces += BrowserSpace.default()
-        if (tabs.isEmpty()) tabs += BrowserTab()
-        if (selectedId == null || tabs.none { it.id == selectedId }) selectedId = tabs.first().id
-        save()
+        if (spaces.isEmpty()) {
+            spaces += BrowserSpace.default()
+            needsSessionSave = true
+        }
+        if (tabs.isEmpty()) {
+            tabs += BrowserTab()
+            needsSessionSave = true
+        }
+        if (selectedId == null || tabs.none { it.id == selectedId }) {
+            selectedId = tabs.first().id
+            needsSessionSave = true
+        }
+        if (needsSessionSave) save()
     }
 
     val selected: BrowserTab?
@@ -119,17 +142,25 @@ class BrowserStore(context: Context) {
 
     fun select(id: String): BrowserTab? {
         val tab = tabs.firstOrNull { it.id == id } ?: return null
+        if (selectedId == id) return tab
         selectedId = id
         tab.lastActive = System.currentTimeMillis()
-        save()
+        scheduleSessionSave()
         return tab
     }
 
     fun update(id: String, url: String? = null, title: String? = null) {
         val tab = tabs.firstOrNull { it.id == id } ?: return
-        if (!url.isNullOrBlank() && (url == BrowserSearch.homeUrl || !url.startsWith("about:"))) tab.url = url
-        if (!title.isNullOrBlank()) tab.title = title
-        save()
+        var changed = false
+        if (!url.isNullOrBlank() && (url == BrowserSearch.homeUrl || !url.startsWith("about:")) && tab.url != url) {
+            tab.url = url
+            changed = true
+        }
+        if (!title.isNullOrBlank() && tab.title != title) {
+            tab.title = title
+            changed = true
+        }
+        if (changed) scheduleSessionSave()
     }
 
     fun togglePinned(id: String) {
@@ -142,6 +173,7 @@ class BrowserStore(context: Context) {
     fun moveToSpace(id: String, spaceId: String) {
         if (spaces.none { it.id == spaceId }) return
         tabs.firstOrNull { it.id == id }?.let {
+            if (it.spaceId == spaceId) return
             it.spaceId = spaceId
             save()
         }
@@ -157,7 +189,7 @@ class BrowserStore(context: Context) {
     fun renameSpace(id: String, name: String): BrowserSpace? {
         val space = spaces.firstOrNull { it.id == id } ?: return null
         val trimmed = name.trim()
-        if (trimmed.isEmpty()) return space
+        if (trimmed.isEmpty() || trimmed == space.name) return space
         space.name = trimmed
         save()
         return space
@@ -209,6 +241,7 @@ class BrowserStore(context: Context) {
 
     fun markReadingListRead(url: String, read: Boolean = true): Boolean {
         val item = readingList.firstOrNull { it.url == url } ?: return false
+        if (item.isRead == read) return true
         item.isRead = read
         save()
         return true
@@ -229,15 +262,15 @@ class BrowserStore(context: Context) {
     fun restoreLastClosed(): BrowserTab? = archived.firstOrNull()?.let { restore(it.id) }
 
     fun searchHistory(query: String): List<HistoryEntry> {
-        val term = query.trim().lowercase()
+        val term = query.trim()
         if (term.isEmpty()) return history.toList()
-        return history.filter { it.title.lowercase().contains(term) || it.url.lowercase().contains(term) }
+        return history.filter { it.title.contains(term, ignoreCase = true) || it.url.contains(term, ignoreCase = true) }
     }
 
     fun searchBookmarks(query: String): List<Bookmark> {
-        val term = query.trim().lowercase()
+        val term = query.trim()
         if (term.isEmpty()) return bookmarks.toList()
-        return bookmarks.filter { it.title.lowercase().contains(term) || it.url.lowercase().contains(term) }
+        return bookmarks.filter { it.title.contains(term, ignoreCase = true) || it.url.contains(term, ignoreCase = true) }
     }
 
     private fun webDestination(input: String): String? {
@@ -285,23 +318,27 @@ class BrowserStore(context: Context) {
 
     fun addHistory(url: String, title: String) {
         if (url.isBlank() || url.startsWith("about:") || url.startsWith("file:")) return
+        val normalizedTitle = title.ifBlank { BrowserSearch.display(url) }
         history.removeAll { it.url == url }
-        history.add(0, HistoryEntry(url, title.ifBlank { BrowserSearch.display(url) }))
+        history.add(0, HistoryEntry(url, normalizedTitle))
         while (history.size > 500) history.removeAt(history.lastIndex)
-        saveHistory()
+        scheduleHistorySave()
     }
 
     fun clearHistory() {
+        if (history.isEmpty()) return
         history.clear()
         saveHistory()
     }
 
     fun clearArchived() {
+        if (archived.isEmpty()) return
         archived.clear()
         save()
     }
 
     fun exportData(): String {
+        flushSaves()
         val root = JSONObject().put("version", 2)
             .put("session", sessionJson())
             .put("history", history.toJson { item ->
@@ -313,6 +350,7 @@ class BrowserStore(context: Context) {
     }
 
     fun importData(contents: String): Boolean {
+        flushSaves()
         val previousTabs = tabs.toList()
         val previousArchived = archived.toList()
         val previousSpaces = spaces.toList()
@@ -374,7 +412,9 @@ class BrowserStore(context: Context) {
 
     private fun load() {
         runCatching {
-            val root = JSONObject(sessionFile.readText())
+            val payload = sessionFile.readText()
+            val root = JSONObject(payload)
+            lastSessionPayload = payload
             selectedId = root.optString("selectedId").takeIf { it.isNotBlank() }
             readSpaces(root.optJSONArray("spaces"))
             readTabs(root.optJSONArray("tabs"), tabs)
@@ -383,7 +423,9 @@ class BrowserStore(context: Context) {
             readReadingList(root.optJSONArray("readingList"))
         }
         runCatching {
-            val saved = JSONArray(historyFile.readText())
+            val payload = historyFile.readText()
+            val saved = JSONArray(payload)
+            lastHistoryPayload = payload
             for (index in 0 until saved.length()) {
                 val item = saved.getJSONObject(index)
                 history += HistoryEntry(item.getString("url"), item.optString("title"), item.optLong("visitedAt"))
@@ -448,10 +490,57 @@ class BrowserStore(context: Context) {
         }
     }
 
+    fun flushSaves() {
+        val session: String?
+        val history: String?
+        synchronized(saveLock) {
+            pendingSave?.cancel(false)
+            pendingSave = null
+            session = pendingSessionPayload
+            history = pendingHistoryPayload
+            pendingSessionPayload = null
+            pendingHistoryPayload = null
+        }
+        session?.let(::writeSessionPayload)
+        history?.let(::writeHistoryPayload)
+    }
+
+    fun close() {
+        flushSaves()
+        saveExecutor.shutdown()
+    }
+
+    private fun scheduleSessionSave() {
+        scheduleSave(sessionPayload = sessionJson().toString(), historyPayload = null)
+    }
+
+    private fun scheduleHistorySave() {
+        scheduleSave(sessionPayload = null, historyPayload = historyJson())
+    }
+
+    private fun scheduleSave(sessionPayload: String?, historyPayload: String?) {
+        synchronized(saveLock) {
+            if (saveExecutor.isShutdown) return
+            if (sessionPayload != null) pendingSessionPayload = sessionPayload
+            if (historyPayload != null) pendingHistoryPayload = historyPayload
+            pendingSave?.cancel(false)
+            pendingSave = saveExecutor.schedule({ flushSaves() }, 150, TimeUnit.MILLISECONDS)
+        }
+    }
+
     private fun save() {
-        runCatching {
-            directory.mkdirs()
-            writeAtomically(sessionFile, sessionJson().toString())
+        flushSaves()
+        writeSessionPayload(sessionJson().toString())
+    }
+
+    private fun writeSessionPayload(payload: String) {
+        synchronized(saveLock) {
+            if (payload == lastSessionPayload) return
+            runCatching {
+                directory.mkdirs()
+                writeAtomically(sessionFile, payload)
+                lastSessionPayload = payload
+            }
         }
     }
 
@@ -467,12 +556,23 @@ class BrowserStore(context: Context) {
     }
 
     private fun saveHistory() {
-        runCatching {
-            writeAtomically(historyFile, history.toJson { item ->
-                JSONObject().put("url", item.url).put("title", item.title).put("visitedAt", item.visitedAt)
-            }.toString())
+        flushSaves()
+        writeHistoryPayload(historyJson())
+    }
+
+    private fun writeHistoryPayload(payload: String) {
+        synchronized(saveLock) {
+            if (payload == lastHistoryPayload) return
+            runCatching {
+                writeAtomically(historyFile, payload)
+                lastHistoryPayload = payload
+            }
         }
     }
+
+    private fun historyJson(): String = history.toJson { item ->
+        JSONObject().put("url", item.url).put("title", item.title).put("visitedAt", item.visitedAt)
+    }.toString()
 
     private fun tabJson(tab: BrowserTab): JSONObject = JSONObject()
         .put("id", tab.id)
