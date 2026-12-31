@@ -41,7 +41,7 @@ class BrowserStoreFeatureTest {
         assertEquals(1, store.tabs.size)
         val restored = assertNotNull(store.restoreLastClosed())
         assertEquals("https://example.org", restored.url)
-        assertEquals(1, store.tabs.size)
+        assertEquals(2, store.tabs.size)
         assertTrue(store.archived.none { it.url == restored.url })
     }
 
