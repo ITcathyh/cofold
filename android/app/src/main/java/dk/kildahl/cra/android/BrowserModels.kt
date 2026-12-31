@@ -110,7 +110,7 @@ class BrowserStore(context: Context) {
 
     fun update(id: String, url: String? = null, title: String? = null) {
         val tab = tabs.firstOrNull { it.id == id } ?: return
-        if (!url.isNullOrBlank() && !url.startsWith("about:")) tab.url = url
+        if (!url.isNullOrBlank() && (url == BrowserSearch.homeUrl || !url.startsWith("about:"))) tab.url = url
         if (!title.isNullOrBlank()) tab.title = title
         save()
     }

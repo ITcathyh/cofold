@@ -12,6 +12,8 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Build
 import android.os.Environment
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
@@ -33,6 +35,7 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.Space
 import android.widget.TextView
@@ -55,9 +58,12 @@ class MainActivity : Activity() {
     private lateinit var bottomBar: View
     private lateinit var address: EditText
     private lateinit var tabButton: TextView
+    private lateinit var homeButton: TextView
     private lateinit var menuButton: TextView
     private lateinit var backButton: TextView
     private lateinit var forwardButton: TextView
+    private lateinit var clearAddressButton: TextView
+    private lateinit var loadingProgress: ProgressBar
     private var tabOverlay: View? = null
     private var currentWebView: WebView? = null
     private val webViews = mutableMapOf<String, WebView>()
@@ -181,7 +187,19 @@ class MainActivity : Activity() {
 
         topBar = buildTopBar()
         bottomBar = buildBottomBar()
+        loadingProgress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+            visibility = View.GONE
+            contentDescription = "Page loading"
+            progressDrawable = rounded(accent, 2f, Color.TRANSPARENT)
+        }
         root.addView(topBar, anchoredParams(height = 56, gravity = Gravity.TOP))
+        root.addView(loadingProgress, anchoredParams(height = 2, gravity = Gravity.TOP).apply {
+            topMargin = dp(55)
+            leftMargin = dp(12)
+            rightMargin = dp(12)
+        })
         root.addView(bottomBar, anchoredParams(height = 64, gravity = Gravity.BOTTOM))
         applyContentInsets()
         applyAppearanceToViews()
@@ -230,10 +248,31 @@ class MainActivity : Activity() {
                 } else false
             }
             setOnFocusChangeListener { _, focused ->
-                if (focused && text.isNotEmpty()) selectAll()
+                val selectedUrl = currentWebView?.url ?: store.selected?.url.orEmpty()
+                if (focused) {
+                    // Keep the compact origin view at rest, then expose the full URL while editing.
+                    val fullUrl = selectedUrl.takeUnless { it.startsWith("about:") }.orEmpty()
+                    if (text.toString() != fullUrl) setText(fullUrl)
+                    if (text.isNotEmpty()) selectAll()
+                    clearAddressButton.visibility = View.VISIBLE
+                } else if (!selectedUrl.startsWith("about:")) {
+                    setText(BrowserSearch.display(selectedUrl))
+                    setSelection(length())
+                    clearAddressButton.visibility = View.GONE
+                } else {
+                    setText("")
+                    clearAddressButton.visibility = View.GONE
+                }
             }
         }
         bar.addView(address, LinearLayout.LayoutParams(0, -1, 1f))
+
+        clearAddressButton = iconButton("×", "Clear address") {
+            address.text.clear()
+            address.requestFocus()
+            showKeyboard(address)
+        }.apply { visibility = View.GONE }
+        bar.addView(clearAddressButton, LinearLayout.LayoutParams(dp(40), -1))
 
         val reload = iconButton("↻", "Reload") {
             currentWebView?.reload() ?: address.requestFocus()
@@ -250,9 +289,11 @@ class MainActivity : Activity() {
             background = rounded(surface, 26f, 0x22000000)
         }
         tabButton = textButton("1", "Tabs") { showTabs() }
+        homeButton = textButton("⌂", "Home") { goHome() }
         menuButton = textButton("•••", "Menu") { showMenu() }
         val plus = textButton("+", "New tab") { openNewTab() }
         bar.addView(tabButton, LinearLayout.LayoutParams(dp(64), -1))
+        bar.addView(homeButton, LinearLayout.LayoutParams(dp(64), -1))
         bar.addView(Space(this), LinearLayout.LayoutParams(0, 1, 1f))
         bar.addView(plus, LinearLayout.LayoutParams(dp(64), -1))
         bar.addView(menuButton, LinearLayout.LayoutParams(dp(64), -1))
@@ -284,6 +325,23 @@ class MainActivity : Activity() {
             setOnClickListener { address.requestFocus(); showKeyboard(address) }
         }
         content.addView(search, marginParams(top = 28, height = 52))
+
+        val quickActions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val privateTab = textButton("Private", "New private tab") { openNewTab(incognito = true) }.apply {
+            textSize = 14f
+            background = rounded(surface, 20f, 0x18000000)
+        }
+        val openTabs = textButton("All tabs", "Tabs") { showTabs() }.apply {
+            textSize = 14f
+            background = rounded(surface, 20f, 0x18000000)
+        }
+        quickActions.addView(privateTab, LinearLayout.LayoutParams(0, dp(44), 1f))
+        quickActions.addView(openTabs, marginParams(start = 8, width = 0, height = 44).apply { weight = 1f })
+        content.addView(quickActions, marginParams(top = 12, height = 44))
+        content.addView(label("Private by default", 13f, muted), marginParams(top = 18))
 
         content.addView(label("Spaces", 18f, ink), marginParams(top = 32))
         val spaceScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
@@ -323,12 +381,32 @@ class MainActivity : Activity() {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(10), dp(8), dp(10))
-            background = rounded(surface, 14f, 0x18000000)
+            setPadding(dp(14), dp(12), dp(8), dp(12))
+            minimumHeight = dp(78)
+            elevation = dp(2).toFloat()
+            background = rounded(surface, 16f, if (store.selectedId == tab.id) accent else 0x18000000)
             setOnClickListener { store.select(tab.id); hideTabs(); showSelectedTab() }
         }
-        val text = label("${tab.title}\n${BrowserSearch.display(tab.url)}", 14f, ink)
-        row.addView(text, LinearLayout.LayoutParams(0, -2, 1f))
+        val textColumn = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val title = label(tab.title.ifBlank { if (tab.incognito) "Private tab" else "New tab" }, 15f, ink)
+        title.maxLines = 1
+        title.ellipsize = android.text.TextUtils.TruncateAt.END
+        textColumn.addView(title)
+        val origin = label(
+            if (tab.incognito) "Private tab" else BrowserSearch.display(tab.url).ifBlank { "New tab" },
+            13f,
+            muted,
+        )
+        origin.maxLines = 1
+        origin.ellipsize = android.text.TextUtils.TruncateAt.END
+        textColumn.addView(origin, marginParams(top = 3))
+        row.addView(textColumn, LinearLayout.LayoutParams(0, -2, 1f))
+        if (tab.pinned) {
+            row.addView(label("★", 14f, accent), LinearLayout.LayoutParams(dp(28), dp(42)))
+        }
         if (allowClose) {
             row.addView(iconButton("×", "Close tab") {
                 store.close(tab.id)
@@ -360,8 +438,7 @@ class MainActivity : Activity() {
             currentWebView = view
             webHost.addView(view, FrameLayout.LayoutParams(-1, -1))
             if (view.url == null || view.url != tab.url) view.loadUrl(tab.url)
-            address.setText(tab.url)
-            address.setSelection(address.length())
+            renderAddress(tab.url)
         }
         tabButton.text = store.tabs.size.toString()
         menuButton.text = if (tab.incognito) "◉" else "•••"
@@ -408,7 +485,7 @@ class MainActivity : Activity() {
             }
 
             override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
-                if (store.selectedId == tab.id) address.setText(url)
+                if (store.selectedId == tab.id) renderAddress(url)
                 store.update(tab.id, url = url)
             }
 
@@ -417,8 +494,7 @@ class MainActivity : Activity() {
                 store.update(tab.id, url = url, title = title)
                 if (!tab.incognito) store.addHistory(url, title)
                 if (store.selectedId == tab.id) {
-                    address.setText(url)
-                    address.setSelection(address.length())
+                    renderAddress(url)
                 }
                 if (readerEnabled) applyReaderMode(view)
                 updateNavigationButtons(view)
@@ -454,6 +530,12 @@ class MainActivity : Activity() {
             }
         }
         view.webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView, newProgress: Int) {
+                if (store.selectedId != tab.id) return
+                loadingProgress.progress = newProgress
+                loadingProgress.visibility = if (newProgress in 1..99) View.VISIBLE else View.GONE
+            }
+
             override fun onReceivedTitle(view: WebView, title: String) {
                 store.update(tab.id, title = title)
             }
@@ -549,6 +631,14 @@ class MainActivity : Activity() {
         manager.hideSoftInputFromWindow(address.windowToken, 0)
     }
 
+    private fun goHome() {
+        val selected = store.selected ?: return
+        store.update(selected.id, url = BrowserSearch.homeUrl, title = if (selected.incognito) "Private tab" else "New tab")
+        currentWebView?.let { webHost.removeView(it) }
+        currentWebView = null
+        showSelectedTab()
+    }
+
     private fun openUrl(url: String) {
         val destination = BrowserSearch.destination(url)
         val selected = store.selected ?: return
@@ -560,7 +650,7 @@ class MainActivity : Activity() {
             homeSurface.visibility = View.GONE
             webHost.addView(view, FrameLayout.LayoutParams(-1, -1))
             view.loadUrl(destination)
-            address.setText(destination)
+            renderAddress(destination)
         } else {
             openExternal(destination)
         }
@@ -613,10 +703,43 @@ class MainActivity : Activity() {
         spaces.addView(chips)
         content.addView(spaces, marginParams(top = 16, height = 52))
 
+        val searchTabs = EditText(this).apply {
+            setSingleLine(true)
+            hint = "Search tabs"
+            contentDescription = "Search tabs"
+            textSize = 15f
+            setTextColor(ink)
+            setHintTextColor(muted)
+            setPadding(dp(16), 0, dp(16), 0)
+            background = rounded(surface, 22f, 0x18000000)
+        }
+        content.addView(searchTabs, marginParams(top = 14, height = 46))
+
         val selectedSpace = store.selectedSpace
         val tabs = store.tabsInSpace(selectedSpace.id).sortedByDescending { it.lastActive }
-        if (tabs.isEmpty()) content.addView(label("No tabs in ${selectedSpace.name}.", 15f, muted), marginParams(top = 24))
-        tabs.forEach { content.addView(pageRow(it, allowClose = true), marginParams(top = 8)) }
+        val tabsList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        if (tabs.isEmpty()) {
+            tabsList.addView(label("No tabs in ${selectedSpace.name}.", 15f, muted), marginParams(top = 24))
+        } else {
+            tabs.forEach { tab ->
+                val row = pageRow(tab, allowClose = true)
+                row.tag = "${tab.title} ${tab.url} ${BrowserSearch.display(tab.url)}".lowercase()
+                tabsList.addView(row, marginParams(top = 8))
+            }
+        }
+        content.addView(tabsList)
+        searchTabs.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(text: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(text: CharSequence?, start: Int, before: Int, count: Int) {
+                val query = text?.toString()?.trim()?.lowercase().orEmpty()
+                for (index in 0 until tabsList.childCount) {
+                    val row = tabsList.getChildAt(index)
+                    val searchable = row.tag?.toString().orEmpty()
+                    if (searchable.isNotEmpty()) row.visibility = if (searchable.contains(query)) View.VISIBLE else View.GONE
+                }
+            }
+            override fun afterTextChanged(editable: Editable?) = Unit
+        })
 
         val archive = textButton("Archive (${store.archived.size})", "Open archive") { showArchive() }
         content.addView(archive, marginParams(top = 20, height = 48))
@@ -901,10 +1024,12 @@ class MainActivity : Activity() {
         address.setTextColor(ink)
         address.setHintTextColor(muted)
         address.background = rounded(surface, 24f, Color.TRANSPARENT)
+        clearAddressButton.setTextColor(ink)
         backButton.setTextColor(ink)
         forwardButton.setTextColor(ink)
         tabButton.setTextColor(ink)
         menuButton.setTextColor(ink)
+        homeButton.setTextColor(ink)
         homeSurface.setBackgroundColor(background)
     }
 
@@ -927,6 +1052,16 @@ class MainActivity : Activity() {
 
     private fun handleLaunchIntent(intent: Intent) {
         launchUrl(intent)?.let(::openUrl)
+    }
+
+    /** Shows the origin when idle and the complete URL while the field is being edited. */
+    private fun renderAddress(url: String) {
+        if (address.hasFocus()) {
+            address.setText(url.takeUnless { it.startsWith("about:") }.orEmpty())
+        } else {
+            address.setText(BrowserSearch.display(url))
+        }
+        address.setSelection(address.length())
     }
 
     private fun launchUrl(intent: Intent): String? {

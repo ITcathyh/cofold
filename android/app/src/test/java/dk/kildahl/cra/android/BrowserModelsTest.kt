@@ -27,4 +27,19 @@ class BrowserModelsTest {
         assertTrue(AdBlocker.blocks("https://cdn.doubleclick.net/script.js"))
         assertTrue(!AdBlocker.blocks("https://doubleclick.net.example.org/script.js"))
     }
+
+    @Test
+    fun addressBarDisplayUsesTheOriginWithoutWwwPrefix() {
+        assertEquals("example.com", BrowserSearch.display("https://www.example.com/docs?q=swift"))
+    }
+
+    @Test
+    fun addressBarDisplayKeepsLocalPagesEmpty() {
+        assertEquals("", BrowserSearch.display("about:cofold"))
+    }
+
+    @Test
+    fun homeUrlIsAValidTabDestination() {
+        assertEquals(BrowserSearch.homeUrl, BrowserSearch.destination(BrowserSearch.homeUrl))
+    }
 }
