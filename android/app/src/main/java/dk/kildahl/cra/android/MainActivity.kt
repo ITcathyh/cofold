@@ -422,6 +422,7 @@ class MainActivity : Activity() {
 
     private fun showSelectedTab() {
         val tab = store.selected ?: return
+        loadingProgress.visibility = View.GONE
         currentWebView?.let { webHost.removeView(it) }
         currentWebView = null
         homeSurface.visibility = View.GONE
