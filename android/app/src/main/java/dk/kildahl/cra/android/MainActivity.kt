@@ -400,8 +400,13 @@ class MainActivity : Activity() {
             textSize = 14f
             background = rounded(surface, 20f, 0x18000000)
         }
+        val history = textButton("History", "View browsing history") { showHistory() }.apply {
+            textSize = 14f
+            background = rounded(surface, 20f, 0x18000000)
+        }
         quickActions.addView(privateTab, LinearLayout.LayoutParams(0, dp(44), 1f))
         quickActions.addView(openTabs, marginParams(start = 8, width = 0, height = 44).apply { weight = 1f })
+        quickActions.addView(history, marginParams(start = 8, width = 0, height = 44).apply { weight = 1f })
         content.addView(quickActions, marginParams(top = 12, height = 44))
         content.addView(label("Privacy controls stay on this device", 13f, muted), marginParams(top = 18))
 
@@ -1109,10 +1114,6 @@ class MainActivity : Activity() {
     }
 
     private fun showHistory() {
-        if (store.history.isEmpty()) {
-            Toast.makeText(this, "History is empty", Toast.LENGTH_SHORT).show()
-            return
-        }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(4), dp(20), 0)
@@ -1127,14 +1128,16 @@ class MainActivity : Activity() {
             setPadding(dp(16), 0, dp(16), 0)
         }
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val listScroll = ScrollView(this).apply { addView(list) }
         content.addView(search, marginParams(height = 46))
-        content.addView(list, marginParams(top = 8))
+        content.addView(listScroll, marginParams(top = 8, height = 360))
         lateinit var dialog: AlertDialog
         fun refresh() {
             list.removeAllViews()
             val entries = store.searchHistory(search.text.toString()).take(30)
             if (entries.isEmpty()) {
-                list.addView(label("No matching pages", 14f, muted), marginParams(top = 12))
+                val message = if (store.history.isEmpty()) "No history yet" else "No matching pages"
+                list.addView(label(message, 14f, muted), marginParams(top = 12))
             } else {
                 entries.forEach { entry ->
                     val row = savedPageRow(entry.title, entry.url)

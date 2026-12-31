@@ -193,6 +193,13 @@ def main():
     assert_text("Cofold Fixture")
     run("shell", "input", "keyevent", "KEYCODE_BACK")
 
+    tap_description("Home")
+    tap_description("View browsing history")
+    assert_text("Cofold Fixture")
+    tap_text("Close")
+    type_address(args.url)
+    wait_for_page("Cofold Fixture")
+
     tap_description("Menu")
     tap_text("Settings")
     tap_text("Export browsing data")
