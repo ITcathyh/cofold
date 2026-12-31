@@ -836,6 +836,7 @@ class MainActivity : Activity() {
             .setPositiveButton("Close") { _, _ ->
                 store.tabs.toList().filter { it.id != store.selectedId }.forEach {
                     if (it.incognito) store.close(it.id) else store.archive(it.id)
+                    webViews.remove(it.id)?.destroy()
                 }
                 refreshTabOverlay()
                 showSelectedTab()
