@@ -46,18 +46,13 @@ class BrowserStoreFeatureTest {
     }
 
     @Test
-    fun exportAndImportPreserveBookmarksAndReadingList() {
-        val source = newStore()
-        source.addBookmark("https://example.com", "Example")
-        source.addToReadingList("https://example.org", "Reading")
-        source.markReadingListRead("https://example.org")
+    fun bookmarksAndReadingListRejectLocalPages() {
+        val store = newStore()
 
-        val imported = newStore()
-        assertTrue(imported.importData(source.exportData()))
-
-        assertEquals(listOf("https://example.com"), imported.bookmarks.map { it.url })
-        assertEquals(listOf("https://example.org"), imported.readingList.map { it.url })
-        assertTrue(imported.readingList.single().isRead)
+        assertEquals(null, store.addBookmark(BrowserSearch.homeUrl, "Home"))
+        assertEquals(null, store.addToReadingList("file:///tmp/article.html", "Local"))
+        assertTrue(store.bookmarks.isEmpty())
+        assertTrue(store.readingList.isEmpty())
     }
 
     private fun newStore(): BrowserStore {
