@@ -25,6 +25,9 @@ internal class BrowserChrome(private val host: MainActivity) : LinearLayout(host
         host.showPageSecurity()
     }
     private val count = ui.text("", 13, ui.ink, true)
+    private var shownCount = -1
+    private var shownUrl: String? = null
+    private var shownIcon = 0
     private var startX = 0f
     private var startY = 0f
     private val slop = ViewConfiguration.get(host).scaledTouchSlop
@@ -75,16 +78,26 @@ internal class BrowserChrome(private val host: MainActivity) : LinearLayout(host
     }
 
     fun update(url: String) {
-        val total = host.activeTabs.size
-        count.text = if (total > 99) "99+" else total.toString()
+        val total = host.activeTabCount
+        if (total != shownCount) {
+            shownCount = total
+            count.text = if (total > 99) "99+" else total.toString()
+        }
         if (host.onHome) return
-        domain.text = BrowserSearch.display(url)
+        if (shownUrl != url) {
+            shownUrl = url
+            val display = BrowserSearch.display(url)
+            if (domain.text != display) domain.text = display
+        }
         val insecure = url.startsWith("http://", ignoreCase = true)
-        info.setImageResource(when {
+        val icon = when {
             insecure -> R.drawable.ic_warning
             host.isPrivate -> R.drawable.ic_private
             else -> R.drawable.ic_sliders
-        })
+        }
+        if (shownIcon == icon) return
+        shownIcon = icon
+        info.setImageResource(icon)
         info.setColorFilter(if (insecure) ui.danger else ui.muted)
         info.contentDescription = host.getString(if (insecure) R.string.insecure_connection else R.string.page_info)
     }
@@ -146,42 +159,90 @@ internal fun MainActivity.showSearch(newTab: Boolean = false): Unit = with(ui) {
         isVerticalScrollBarEnabled = false
         addView(results)
     }
+    class SuggestionRow {
+        private val title = text("", 15, ink, true).apply {
+            setSingleLine(); ellipsize = TextUtils.TruncateAt.END
+        }
+        private val detail = text("", 13, muted).apply {
+            setSingleLine(); ellipsize = TextUtils.TruncateAt.END
+        }
+        private val switchTab = text(getString(R.string.switch_tab), 14, accent, true)
+        private val arrow = icon(R.drawable.ic_ne, null, 18, muted)
+        private var symbol = 0
+        private var origin = ""
+        private var bound: AddressSuggestion? = null
+        val view = row().apply {
+            addView(column().apply {
+                addView(title)
+                addView(detail)
+            }, lp(0, -2, 1f).apply { marginStart = dp(12); marginEnd = dp(8) })
+            addView(switchTab)
+            addView(arrow, lp(24, 24))
+            isFocusable = true
+            setOnClickListener {
+                val match = bound ?: return@setOnClickListener
+                dialog.dismiss()
+                val tab = match.tab
+                if (tab != null) selectTab(tab) else navigate(match.url, newTab)
+            }
+        }
+
+        fun bind(match: AddressSuggestion, source: String) {
+            if (bound != null && (bound?.tab !== match.tab || bound?.url != match.url)) {
+                view.cancelPendingInputEvents()
+                view.isPressed = false
+            }
+            if (bound?.url != match.url) origin = BrowserSearch.display(match.url)
+            bound = match
+            val nextSymbol = when {
+                match.tab != null -> R.drawable.ic_tabs
+                match.bookmark -> R.drawable.ic_bookmark
+                else -> R.drawable.ic_history
+            }
+            if (symbol != nextSymbol) {
+                if (symbol != 0) view.removeViewAt(0)
+                symbol = nextSymbol
+                view.addView(icon(symbol, null, 21, accent).apply { background = rounded(tint, 12) }, 0, lp(36, 36))
+                switchTab.visibility = if (match.tab != null) View.VISIBLE else View.GONE
+                arrow.visibility = if (match.tab == null) View.VISIBLE else View.GONE
+            }
+            val heading = match.title.ifBlank { origin }
+            val subtitle = "$source · $origin"
+            if (title.text != heading) title.text = heading
+            if (detail.text != subtitle) detail.text = subtitle
+            view.visibility = View.VISIBLE
+        }
+
+        fun hide() {
+            if (bound == null) return
+            view.cancelPendingInputEvents()
+            view.isPressed = false
+            bound = null
+            view.visibility = View.GONE
+        }
+    }
+
+    val rows = mutableListOf<SuggestionRow>()
     fun refresh(query: String) {
         clear.visibility = if (address.text.isEmpty()) View.GONE else View.VISIBLE
-        results.removeAllViews()
-        for (match in store.suggestions(query, isPrivate)) {
+        val privateMode = isPrivate
+        val matches = store.suggestions(query, privateMode)
+        matches.forEachIndexed { index, match ->
             val tab = match.tab
-            val origin = BrowserSearch.display(match.url)
             val source = when {
-                tab != null && isPrivate -> getString(R.string.private_tabs)
+                tab != null && privateMode -> getString(R.string.private_tabs)
                 tab != null -> spaceLabel(store.spaces.find { it.id == tab.spaceId } ?: currentSpace)
                 match.bookmark -> getString(R.string.bookmarks)
                 else -> getString(R.string.history)
             }
-            results.addView(row().apply {
-                val symbol = when {
-                    tab != null -> R.drawable.ic_tabs
-                    match.bookmark -> R.drawable.ic_bookmark
-                    else -> R.drawable.ic_history
-                }
-                addView(icon(symbol, null, 21, accent).apply { background = rounded(tint, 12) }, lp(36, 36))
-                addView(column().apply {
-                    addView(text(match.title.ifBlank { origin }, 15, ink, true).apply {
-                        setSingleLine(); ellipsize = TextUtils.TruncateAt.END
-                    })
-                    addView(text("$source · $origin", 13, muted).apply {
-                        setSingleLine(); ellipsize = TextUtils.TruncateAt.END
-                    })
-                }, lp(0, -2, 1f).apply { marginStart = dp(12); marginEnd = dp(8) })
-                if (tab != null) addView(text(getString(R.string.switch_tab), 14, accent, true))
-                else addView(icon(R.drawable.ic_ne, null, 18, muted), lp(24, 24))
-                isFocusable = true
-                setOnClickListener {
-                    dialog.dismiss()
-                    if (tab != null) selectTab(tab) else navigate(match.url, newTab)
-                }
-            }, lp(-1, 64))
+            if (index == rows.size) {
+                val row = SuggestionRow()
+                rows += row
+                results.addView(row.view, lp(-1, 64))
+            }
+            rows[index].bind(match, source)
         }
+        for (index in matches.size until rows.size) rows[index].hide()
         list.scrollTo(0, 0)
     }
 

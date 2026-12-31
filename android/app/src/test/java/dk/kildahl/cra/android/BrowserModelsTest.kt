@@ -44,6 +44,23 @@ class BrowserModelsTest {
     }
 
     @Test
+    fun requestFilterMatchesUriRulesForMixedAuthoritiesAndInvalidInput() {
+        val rules = listOf("doubleclick.net", "googlesyndication.com", "googleadservices.com", "adnxs.com",
+            "adsrvr.org", "taboola.com", "outbrain.com", "scorecardresearch.com", "amazon-adsystem.com", "criteo.com")
+        for (domain in rules) {
+            for (prefix in listOf("http://", "https://img.", "HTTPS://", "//user:pass@", "https://a..", "https://not")) {
+                for (suffix in listOf("", "/a", "?p=1", "#a", ":443/a", "@safe.example", ".example", "/%zz", "/a b")) {
+                    val url = prefix + domain.uppercase() + suffix
+                    val host = runCatching { java.net.URI(url).host?.lowercase() }.getOrNull()
+                    assertEquals(host == domain || host?.endsWith(".$domain") == true, AdBlocker.blocks(url), url)
+                }
+            }
+        }
+        assertFalse(AdBlocker.blocks("https://example.com/?next=https://doubleclick.net"))
+        assertTrue(AdBlocker.blocks("https://safe.example@ads.doubleclick.net:8080"))
+    }
+
+    @Test
     fun addressBarDisplayUsesTheOriginWithoutWwwPrefix() {
         assertEquals("example.com", BrowserSearch.display("https://www.example.com/docs?q=swift"))
     }

@@ -117,12 +117,25 @@ internal fun MainActivity.showMenu(): Unit = with(ui) {
     dialog = sheet(title, ScrollView(context).apply { addView(content) })
 }
 
-private data class LibraryEntry(
-    val title: String,
-    val url: String,
-    val detail: String = BrowserSearch.display(url),
-    val archived: BrowserTab? = null,
-)
+internal class LibraryFilter(entries: List<LibraryEntry>) {
+    // A page can finish loading and update history while the sheet is open.
+    val all = entries.toList()
+    val openedAt = System.currentTimeMillis()
+    private var term = ""
+    var shown = all
+        private set
+
+    fun search(input: String): Boolean {
+        val query = input.trim()
+        if (query == term) return false
+        val candidates = if (query.startsWith(term)) shown else all
+        shown = if (query.isEmpty()) all else candidates.filter {
+            it.title.contains(query, true) || it.url.contains(query, true)
+        }
+        term = query
+        return true
+    }
+}
 
 private class LibraryRow(ui: BrowserUi) : LinearLayout(ui.context) {
     val badge = ui.text("", 17, ui.accent, true).apply {
@@ -161,21 +174,12 @@ internal fun MainActivity.showLibrary(kind: Int): Unit = with(ui) {
         R.string.history -> R.string.panels_search_history to R.string.panels_empty_history
         else -> R.string.panels_search_archive to R.string.panels_empty_archive
     }
-    fun entries() = when (kind) {
-        R.string.bookmarks -> store.bookmarks.map { LibraryEntry(it.title, it.url) }
-        R.string.reading_list -> store.readingList.map {
-            val status = getString(if (it.isRead) R.string.panels_read else R.string.panels_unread)
-            LibraryEntry(it.title, it.url, "${BrowserSearch.display(it.url)} · $status")
-        }
-        R.string.history -> store.history.map {
-            val age = DateUtils.getRelativeTimeSpanString(it.visitedAt)
-            LibraryEntry(it.title, it.url, "${BrowserSearch.display(it.url)} · $age")
-        }
-        else -> store.archived.map { tab ->
-            val space = store.spaces.find { it.id == tab.spaceId } ?: store.spaces.first()
-            LibraryEntry(tab.title, tab.url, "${spaceLabel(space)} · ${BrowserSearch.display(tab.url)}", tab)
-        }
-    }
+    fun snapshot() = LibraryFilter(when (kind) {
+        R.string.bookmarks -> store.bookmarks
+        R.string.reading_list -> store.readingList
+        R.string.history -> store.history
+        else -> store.archived
+    })
     val controls = row()
     val search = field(getString(searchHint)).apply { contentDescription = hint }
     controls.addView(search, lp(0, 50, 1f))
@@ -195,24 +199,25 @@ internal fun MainActivity.showLibrary(kind: Int): Unit = with(ui) {
         divider = ColorDrawable(line)
         dividerHeight = 1
     }
-    var all = entries()
-    var shown = all
-    fun filter() {
-        val query = search.text.toString().trim()
-        shown = if (query.isEmpty()) all else all.filter {
-            it.title.contains(query, true) || it.url.contains(query, true)
-        }
-        controls.visibility = if (all.isEmpty()) View.GONE else View.VISIBLE
-        list.visibility = if (shown.isEmpty()) View.GONE else View.VISIBLE
-        empty.visibility = if (shown.isEmpty()) View.VISIBLE else View.GONE
-        symbol.setImageResource(if (all.isEmpty()) R.drawable.ic_book else R.drawable.ic_search)
-        heading.setText(if (all.isEmpty()) R.string.panels_empty else R.string.no_matches)
-        tip.visibility = if (all.isEmpty()) View.VISIBLE else View.GONE
+    var entries = snapshot()
+    fun updateList() {
+        val noResults = entries.shown.isEmpty()
+        list.visibility = if (noResults) View.GONE else View.VISIBLE
+        empty.visibility = if (noResults) View.VISIBLE else View.GONE
         (list.adapter as BaseAdapter).notifyDataSetChanged()
     }
+    fun refresh() {
+        val noEntries = entries.all.isEmpty()
+        controls.visibility = if (noEntries) View.GONE else View.VISIBLE
+        symbol.setImageResource(if (noEntries) R.drawable.ic_book else R.drawable.ic_search)
+        heading.setText(if (noEntries) R.string.panels_empty else R.string.no_matches)
+        tip.visibility = if (noEntries) View.VISIBLE else View.GONE
+        entries.search(search.text.toString())
+        updateList()
+    }
     fun changed() {
-        all = entries()
-        filter()
+        entries = snapshot()
+        refresh()
         refreshSurfaces()
     }
     controls.addView(button(getString(R.string.clear)) {
@@ -230,33 +235,48 @@ internal fun MainActivity.showLibrary(kind: Int): Unit = with(ui) {
             }.show()
     }.apply { setTextColor(danger) }, lp(-2, 48))
     list.adapter = object : BaseAdapter() {
-        override fun getCount() = shown.size
-        override fun getItem(position: Int) = shown[position]
+        override fun getCount() = entries.shown.size
+        override fun getItem(position: Int) = entries.shown[position]
         override fun getItemId(position: Int) = position.toLong()
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
             val item = getItem(position)
             val cell = convertView as? LibraryRow ?: LibraryRow(ui)
-            val name = item.title.ifBlank { BrowserSearch.display(item.url) }
-            cell.badge.text = BrowserSearch.display(item.url).take(1).uppercase()
+            val site = BrowserSearch.display(item.url)
+            val name = item.title.ifBlank { site }
+            cell.badge.text = site.take(1).uppercase()
             cell.title.text = name
-            cell.detail.text = item.detail
-            cell.restore.visibility = if (item.archived == null) View.GONE else View.VISIBLE
+            cell.detail.text = when (item) {
+                is Bookmark -> site
+                is ReadingListEntry -> {
+                    val status = getString(if (item.isRead) R.string.panels_read else R.string.panels_unread)
+                    "$site · $status"
+                }
+                is HistoryEntry -> {
+                    val age = DateUtils.getRelativeTimeSpanString(item.visitedAt, entries.openedAt, DateUtils.MINUTE_IN_MILLIS)
+                    "$site · $age"
+                }
+                is BrowserTab -> {
+                    val space = store.spaces.find { it.id == item.spaceId } ?: store.spaces.first()
+                    "${spaceLabel(space)} · $site"
+                }
+            }
+            cell.restore.visibility = if (item is BrowserTab) View.VISIBLE else View.GONE
             cell.setOnClickListener {
                 dialog.dismiss()
-                if (item.archived != null) {
-                    restoreTab(item.archived)
+                if (item is BrowserTab) {
+                    restoreTab(item)
                 } else {
-                    if (kind == R.string.reading_list) store.markReadingListRead(item.url)
+                    if (item is ReadingListEntry) store.markReadingListRead(item.url)
                     openSaved(item.url)
                 }
             }
             cell.remove.contentDescription = getString(R.string.panels_remove, name)
             cell.remove.setOnClickListener {
-                when (kind) {
-                    R.string.bookmarks -> store.removeBookmark(item.url)
-                    R.string.reading_list -> store.removeFromReadingList(item.url)
-                    R.string.history -> store.removeHistory(item.url)
-                    R.string.archive -> item.archived?.let { store.removeArchived(it.id) }
+                when (item) {
+                    is Bookmark -> store.removeBookmark(item.url)
+                    is ReadingListEntry -> store.removeFromReadingList(item.url)
+                    is HistoryEntry -> store.removeHistory(item.url)
+                    is BrowserTab -> store.removeArchived(item.id)
                 }
                 changed()
             }
@@ -266,12 +286,12 @@ internal fun MainActivity.showLibrary(kind: Int): Unit = with(ui) {
     search.addTextChangedListener(object : TextWatcher {
         override fun beforeTextChanged(text: CharSequence?, start: Int, count: Int, after: Int) = Unit
         override fun onTextChanged(text: CharSequence?, start: Int, before: Int, count: Int) {
-            filter()
+            if (entries.search(text.toString())) updateList()
             list.setSelection(0)
         }
         override fun afterTextChanged(text: Editable?) = Unit
     })
-    filter()
+    refresh()
     val content = column().apply {
         addView(controls, lp().apply { bottomMargin = dp(10) })
         addView(list, lp())

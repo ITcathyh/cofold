@@ -61,6 +61,7 @@ class MainActivity : Activity() {
     internal val currentSpace get() = store.selectedSpace
     internal val isPrivate get() = store.selected?.incognito == true
     internal val activeTabs get() = store.pages(currentSpace.id, isPrivate)
+    internal val activeTabCount get() = store.pageCount(currentSpace.id, isPrivate)
     internal val readerEnabled get() = currentWebView?.let(reader::isEnabled) == true
 
     internal var statusInset = 0
@@ -68,14 +69,19 @@ class MainActivity : Activity() {
     private lateinit var root: FrameLayout
     private lateinit var stack: LinearLayout
     private lateinit var webHost: FrameLayout
+    private data class PageLayout(val ui: BrowserUi, val bottom: Boolean, val compact: Boolean)
+    private var pageLayout: PageLayout? = null
     private lateinit var toolbar: BrowserChrome
     private lateinit var loadingProgress: ProgressBar
     private var overview: TabOverview? = null
     private var notice: View? = null
+    private val expireNotice = Runnable { dismissNotice() }
     private var pendingClose: String? = null
     private val webViews = mutableMapOf<String, WebView>()
     private val reader = BrowserReader()
-    private val previews = LruCache<String, Bitmap>(12)
+    private class Preview(val bitmap: Bitmap, var displayed: Boolean = false)
+    private val previews = LruCache<String, Preview>(12)
+    private var previewBuffer: Bitmap? = null
     private var privateTabsUnlocked = true
     private var privateUnlockDialog: AlertDialog? = null
     private var pendingFilePicker: android.webkit.ValueCallback<Array<Uri>>? = null
@@ -136,6 +142,7 @@ class MainActivity : Activity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        pageLayout = null
         refreshSurfaces()
     }
 
@@ -219,6 +226,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        dismissNotice()
         ui.activeSheet?.dismiss()
         privateUnlockDialog?.dismiss()
         disposeAllWebViews()
@@ -265,21 +273,27 @@ class MainActivity : Activity() {
     internal fun refreshSurfaces() {
         appearance()
         stack.setPadding(0, if (onHome) 0 else statusInset, 0, 0)
-        stack.removeAllViews()
-        toolbar = BrowserChrome(this)
         val bottom = onHome || preferences.addressBarAtBottom
-        if (!bottom) {
-            stack.addView(toolbar)
-            stack.addView(loadingProgress, ui.lp(-1, 2))
-        }
-        if (readerEnabled) {
-            currentWebView?.let { reader.updateTheme(it, ui.dark) }
-            stack.addView(reader.controls(this), ui.lp(-1, 52))
-        }
-        stack.addView(if (onHome) buildHomeSurface() else webHost, ui.lp(-1, 0, 1f))
-        if (bottom) {
-            stack.addView(loadingProgress, ui.lp(-1, 2))
-            stack.addView(toolbar)
+        val layout = if (onHome || readerEnabled) null else PageLayout(ui, bottom, preferences.compactToolbar)
+        if (layout != null && layout == pageLayout) {
+            toolbar.update(currentWebView?.url ?: store.selected?.url.orEmpty())
+        } else {
+            pageLayout = layout
+            stack.removeAllViews()
+            toolbar = BrowserChrome(this)
+            if (!bottom) {
+                stack.addView(toolbar)
+                stack.addView(loadingProgress, ui.lp(-1, 2))
+            }
+            if (readerEnabled) {
+                currentWebView?.let { reader.updateTheme(it, ui.dark) }
+                stack.addView(reader.controls(this), ui.lp(-1, 52))
+            }
+            stack.addView(if (onHome) buildHomeSurface() else webHost, ui.lp(-1, 0, 1f))
+            if (bottom) {
+                stack.addView(loadingProgress, ui.lp(-1, 2))
+                stack.addView(toolbar)
+            }
         }
         val visibility = if (locked()) View.INVISIBLE else View.VISIBLE
         stack.visibility = visibility
@@ -289,7 +303,12 @@ class MainActivity : Activity() {
         if (locked()) showPrivateUnlock()
     }
 
-    internal fun preview(tab: BrowserTab): Bitmap? = if (tab.incognito) null else previews.get(tab.id)
+    internal fun preview(tab: BrowserTab): Bitmap? {
+        if (tab.incognito) return null
+        val preview = previews.get(tab.id) ?: return null
+        preview.displayed = true
+        return preview.bitmap
+    }
 
     private fun capturePreview() {
         val view = currentWebView ?: return
@@ -298,7 +317,9 @@ class MainActivity : Activity() {
             view.contentHeight == 0 || view.progress < 10) return
         val width = 360
         val height = (view.height * width / view.width).coerceIn(1, 500)
-        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.RGB_565)
+        val bitmap = previewBuffer?.takeIf { it.height == height }
+            ?: Bitmap.createBitmap(width, height, Bitmap.Config.RGB_565)
+        previewBuffer = null
         val canvas = Canvas(bitmap)
         val scale = width.toFloat() / view.width
         canvas.scale(scale, scale)
@@ -307,12 +328,19 @@ class MainActivity : Activity() {
         val first = bitmap.getPixel(0, 0)
         // The first frame can still be a solid background when switching tabs during a load.
         if ((0 until height step 16).any { y -> (0 until width step 16).any { x -> bitmap.getPixel(x, y) != first } }) {
-            previews.put(id, bitmap)
+            // During repeated swipes the previous snapshot may never have reached a view.
+            // Never redraw into a bitmap that an ImageView or the renderer could still reference.
+            val previous = previews.put(id, Preview(bitmap))
+            if (previous != null && !previous.displayed) {
+                previous.bitmap.eraseColor(Color.BLACK)
+                previewBuffer = previous.bitmap
+            }
         }
     }
 
     private fun disposeWebView(tabId: String) {
         previews.remove(tabId)
+        previewBuffer = null
         val view = webViews.remove(tabId) ?: return
         if (view === currentWebView) {
             webHost.removeView(view)
@@ -348,6 +376,8 @@ class MainActivity : Activity() {
         if (currentWebView !== view) {
             capturePreview()
             currentWebView?.onPause()
+            // A reused toolbar must not carry the old page's pressed state into the new tab.
+            if (pageLayout != null) toolbar.jumpDrawablesToCurrentState()
             webHost.removeAllViews()
             currentWebView = view
             webHost.addView(view, -1, -1)
@@ -401,7 +431,7 @@ class MainActivity : Activity() {
 
     internal fun hideTabs() {
         val overlay = overview ?: return
-        overlay.consumeBack()
+        overlay.consumeBack(resetCards = false)
         root.removeView(overlay)
         overview = null
         stack.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
@@ -492,10 +522,8 @@ class MainActivity : Activity() {
             .setMessage(if (isPrivate) R.string.close_rest_private else R.string.close_rest)
             .setNegativeButton(R.string.cancel, null)
             .setPositiveButton(R.string.close) { _, _ ->
-                others.forEach { tab ->
-                    if (tab.incognito) store.close(tab.id) else store.archive(tab.id)
-                    disposeWebView(tab.id)
-                }
+                store.closeOthers(others)
+                others.forEach { disposeWebView(it.id) }
                 refreshSurfaces()
             }.show()
     }
@@ -505,7 +533,10 @@ class MainActivity : Activity() {
             if (store.tabs.none { it.id == id }) disposeWebView(id)
         }
         pendingClose = null
-        notice?.let { root.removeView(it) }
+        notice?.let {
+            it.removeCallbacks(expireNotice)
+            root.removeView(it)
+        }
         notice = null
     }
 
@@ -526,7 +557,7 @@ class MainActivity : Activity() {
         params.setMargins(dp(16), 0, dp(16), dp(78))
         root.addView(bar, params)
         notice = bar
-        bar.postDelayed({ if (notice === bar) dismissNotice() }, if (undo == null) 2200L else 7000L)
+        bar.postDelayed(expireNotice, if (undo == null) 2200L else 7000L)
         Unit
     }
 
@@ -579,7 +610,6 @@ class MainActivity : Activity() {
             view.settings.cacheMode = WebSettings.LOAD_NO_CACHE
             view.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         }
-        CookieManager.getInstance().setAcceptCookie(!tab.incognito)
         view.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 if (!isOpen()) return true
@@ -619,7 +649,8 @@ class MainActivity : Activity() {
                 store.update(tab.id, url = url, title = title)
                 if (!tab.incognito) store.addHistory(url, title)
                 if (view === currentWebView) toolbar.update(url)
-                else if (onHome || overview != null) refreshSurfaces()
+                else if (onHome) refreshSurfaces()
+                else overview?.refresh()
             }
 
             override fun onReceivedError(

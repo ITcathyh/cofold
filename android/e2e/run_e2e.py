@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 import xml.etree.ElementTree as ElementTree
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 
 def run(*args, check=True, capture=True):
@@ -202,6 +202,18 @@ def main():
     tap_description("Edit address", "Cofold Fixture", absent=("Cofold Second",))
     tap_text("Cancel", research_url, field=True)
     check_library("History", "Cofold Fixture", "Cofold Second")
+
+    # Both tabs have the same title. Rebinding the first suggestion must switch
+    # to the existing Research page and preserve its live DOM.
+    origin = urlsplit(args.url).hostname.removeprefix("www.")
+    tap_text("Use fixture button")
+    tap_description("Edit address", "button-used")
+    tap_text(f"Today · {origin}", field=True)
+    tap_description("Edit address", "fixture-ready")
+    tap_description("Clear address", field=True)
+    run("shell", "input", "text", "research")
+    tap_text(f"Research · {origin}", field=True, absent=(f"Today · {origin}",))
+    wait_ui("button-used", absent=("fixture-ready",))
 
     tap_description("Menu")
     tap_text("Settings", scroll=True)

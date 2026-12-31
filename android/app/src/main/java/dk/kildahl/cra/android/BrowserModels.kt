@@ -13,15 +13,20 @@ import java.util.concurrent.TimeUnit
 import org.json.JSONArray
 import org.json.JSONObject
 
+sealed interface LibraryEntry {
+    val url: String
+    val title: String
+}
+
 data class BrowserTab(
     val id: String = UUID.randomUUID().toString(),
-    var url: String = BrowserSearch.homeUrl,
-    var title: String = "New tab",
+    override var url: String = BrowserSearch.homeUrl,
+    override var title: String = "New tab",
     var lastActive: Long = System.currentTimeMillis(),
     var incognito: Boolean = false,
     var spaceId: String = BrowserSpace.defaultId,
     var pinned: Boolean = false,
-)
+) : LibraryEntry
 
 data class BrowserSpace(
     val id: String = UUID.randomUUID().toString(),
@@ -38,25 +43,25 @@ data class BrowserSpace(
 data class AddressSuggestion(val url: String, val title: String, val tab: BrowserTab?, val bookmark: Boolean)
 
 data class HistoryEntry(
-    val url: String,
-    val title: String,
+    override val url: String,
+    override val title: String,
     val visitedAt: Long = System.currentTimeMillis(),
-)
+) : LibraryEntry
 
 data class Bookmark(
     val id: String = UUID.randomUUID().toString(),
-    val url: String,
-    val title: String,
+    override val url: String,
+    override val title: String,
     val addedAt: Long = System.currentTimeMillis(),
-)
+) : LibraryEntry
 
 data class ReadingListEntry(
     val id: String = UUID.randomUUID().toString(),
-    val url: String,
-    val title: String,
+    override val url: String,
+    override val title: String,
     val addedAt: Long = System.currentTimeMillis(),
     var isRead: Boolean = false,
-)
+) : LibraryEntry
 
 object BrowserSearch {
     const val homeUrl = "about:cofold"
@@ -103,18 +108,27 @@ class BrowserStore(context: Context) {
     var selectedId: String? = null
         private set
     private var regularSelection: String? = null
-    private var lastSessionPayload: String? = null
-    private var lastHistoryPayload: String? = null
+
+    // A pending batch has one owner. Once detached, only the writer can see its copies.
+    private data class Session(
+        var selectedId: String?,
+        val spaces: List<BrowserSpace>,
+        val tabs: MutableList<BrowserTab>,
+        val archived: List<BrowserTab>,
+        val bookmarks: List<Bookmark>,
+        val readingList: List<ReadingListEntry>,
+    )
+
     private val saveExecutor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { runnable ->
         Thread(runnable, "CofoldStoreSave").apply { isDaemon = true }
     }
     private val saveLock = Any()
     private var pendingSave: ScheduledFuture<*>? = null
-    private data class VersionedPayload(val revision: Long, val payload: String)
-    private var sessionRevision = 0L
-    private var historyRevision = 0L
-    private var pendingSessionPayload: VersionedPayload? = null
-    private var pendingHistoryPayload: VersionedPayload? = null
+    private var saveDeadline = 0L
+    private var pendingSession: Session? = null
+    private var pendingHistory: List<HistoryEntry>? = null
+    private var lastSession: Session? = null
+    private var lastHistory: List<HistoryEntry>? = null
 
     init {
         directory.mkdirs()
@@ -159,7 +173,7 @@ class BrowserStore(context: Context) {
         if (selectedId == id) return tab
         selectedId = id
         tab.lastActive = System.currentTimeMillis()
-        scheduleSessionSave()
+        scheduleSessionSave(tab)
         return tab
     }
 
@@ -174,12 +188,15 @@ class BrowserStore(context: Context) {
             tab.title = title
             changed = true
         }
-        if (changed) scheduleSessionSave()
+        if (changed && !tab.incognito) scheduleSessionSave(tab)
     }
 
-    fun pages(spaceId: String, privateMode: Boolean): List<BrowserTab> = tabs.filter {
-        !it.url.startsWith("about:") && it.incognito == privateMode && (privateMode || it.spaceId == spaceId)
-    }
+    private fun BrowserTab.isPageIn(spaceId: String, privateMode: Boolean) =
+        !url.startsWith("about:") && incognito == privateMode && (privateMode || this.spaceId == spaceId)
+
+    fun pages(spaceId: String, privateMode: Boolean) = tabs.filter { it.isPageIn(spaceId, privateMode) }
+
+    fun pageCount(spaceId: String, privateMode: Boolean) = tabs.count { it.isPageIn(spaceId, privateMode) }
 
     // A space without pages has a reusable start tab, never a moved copy of the previous page.
     fun enterSpace(spaceId: String, privateMode: Boolean): BrowserTab {
@@ -198,26 +215,44 @@ class BrowserStore(context: Context) {
     }
 
     fun suggestions(query: String, privateMode: Boolean): List<AddressSuggestion> {
-        val seen = mutableSetOf<String>()
+        val limit = 6
         val spaceId = selectedSpace.id
-        val results = mutableListOf<AddressSuggestion>()
-        val term = query.trim()
-        fun add(url: String, title: String, tab: BrowserTab? = null, bookmark: Boolean = false) {
-            if (results.size >= 6 || url.startsWith("about:") || url in seen) return
-            if (title.contains(term, true) || url.contains(term, true)) {
-                seen += url
-                results += AddressSuggestion(url, title, tab, bookmark)
-            }
+        val term = SuggestionQuery(query.trim())
+        fun precedes(tab: BrowserTab, other: BrowserTab): Boolean {
+            val local = tab.spaceId == spaceId
+            return if (local != (other.spaceId == spaceId)) local else tab.lastActive > other.lastActive
         }
-        tabs.filter { it.incognito == privateMode }
-            .sortedWith(compareByDescending<BrowserTab> { it.spaceId == spaceId }.thenByDescending { it.lastActive })
-            .forEach { add(it.url, it.title, it) }
-        if (!privateMode) {
-            bookmarks.forEach { add(it.url, it.title, bookmark = true) }
-            for (entry in history) {
-                if (results.size >= 6) break
-                add(entry.url, entry.title)
-            }
+
+        // Keep only the best matching tab per URL. Strict comparison preserves input order on ties.
+        val best = ArrayList<BrowserTab>(limit)
+        for (tab in tabs) {
+            if (tab.incognito != privateMode || tab.url.startsWith("about:")) continue
+            if (best.size == limit && !precedes(tab, best.last())) continue
+            if (!term.matches(tab.title) && !term.matches(tab.url)) continue
+            var duplicate = 0
+            while (duplicate < best.size && best[duplicate].url != tab.url) duplicate++
+            if (duplicate < best.size) {
+                if (!precedes(tab, best[duplicate])) continue
+                best.removeAt(duplicate)
+            } else if (best.size == limit) best.removeAt(best.lastIndex)
+            var index = best.size
+            while (index > 0 && precedes(tab, best[index - 1])) index--
+            best.add(index, tab)
+        }
+        val results = best.mapTo(ArrayList(limit)) { AddressSuggestion(it.url, it.title, it, false) }
+        if (privateMode || results.size == limit) return results
+
+        fun add(url: String, title: String, bookmark: Boolean) {
+            if (url.startsWith("about:") || (!term.matches(title) && !term.matches(url))) return
+            if (results.none { it.url == url }) results += AddressSuggestion(url, title, null, bookmark)
+        }
+        for (entry in bookmarks) {
+            add(entry.url, entry.title, true)
+            if (results.size == limit) return results
+        }
+        for (entry in history) {
+            add(entry.url, entry.title, false)
+            if (results.size == limit) break
         }
         return results
     }
@@ -342,24 +377,29 @@ class BrowserStore(context: Context) {
         }
     }
 
-    fun close(id: String): BrowserTab? {
-        val index = tabs.indexOfFirst { it.id == id }
-        if (index < 0) return selected
-        val wasSelected = selectedId == id
-        tabs.removeAt(index)
-        if (tabs.isEmpty()) tabs += BrowserTab()
-        if (wasSelected) selectedId = tabs[index.coerceAtMost(tabs.lastIndex)].id
+    fun close(id: String): BrowserTab? = removeTab(id, archive = false)
+
+    fun archive(id: String): BrowserTab? = removeTab(id, archive = true)
+
+    fun closeOthers(others: List<BrowserTab>) {
+        if (others.isEmpty()) return
+        for (tab in others) removeTab(tab.id, archive = !tab.incognito, persist = false)
         save()
-        return selected
     }
 
-    fun archive(id: String): BrowserTab? {
-        val tab = tabs.firstOrNull { it.id == id } ?: return selected
-        tabs.remove(tab)
-        if (!tab.incognito) archived.removeAll { it.url == tab.url && it.title == tab.title }
-        if (!tab.incognito) archived.add(0, tab)
+    private fun removeTab(id: String, archive: Boolean, persist: Boolean = true): BrowserTab? {
+        val index = tabs.indexOfFirst { it.id == id }
+        if (index < 0) return selected
+        val tab = tabs.removeAt(index)
+        if (archive && !tab.incognito) {
+            archived.removeAll { it.url == tab.url && it.title == tab.title }
+            archived.add(0, tab)
+        }
         if (tabs.isEmpty()) tabs += BrowserTab()
-        if (selectedId == id) selectedId = tabs.first().id
+        if (selectedId == id) {
+            selectedId = if (archive) tabs.first().id else tabs[index.coerceAtMost(tabs.lastIndex)].id
+        }
+        if (!persist) return null
         save()
         return selected
     }
@@ -417,10 +457,8 @@ class BrowserStore(context: Context) {
     fun exportData(): String {
         flushSaves()
         val root = JSONObject().put("version", 2)
-            .put("session", sessionJson())
-            .put("history", history.toJson { item ->
-                JSONObject().put("url", item.url).put("title", item.title).put("visitedAt", item.visitedAt)
-            })
+            .put("session", sessionSnapshot().json())
+            .put("history", historyJson(history))
             .put("bookmarks", bookmarks.toJson(::bookmarkJson))
             .put("readingList", readingList.toJson(::readingListJson))
         return root.toString(2)
@@ -489,24 +527,22 @@ class BrowserStore(context: Context) {
 
     private fun load() {
         runCatching {
-            val payload = sessionFile.readText()
-            val root = JSONObject(payload)
-            lastSessionPayload = payload
+            val root = JSONObject(sessionFile.readText())
             selectedId = root.optString("selectedId").takeIf { it.isNotBlank() }
             readSpaces(root.optJSONArray("spaces"))
             readTabs(root.optJSONArray("tabs"), tabs)
             readTabs(root.optJSONArray("archived"), archived)
             readBookmarks(root.optJSONArray("bookmarks"))
             readReadingList(root.optJSONArray("readingList"))
+            lastSession = sessionSnapshot()
         }
         runCatching {
-            val payload = historyFile.readText()
-            val saved = JSONArray(payload)
-            lastHistoryPayload = payload
+            val saved = JSONArray(historyFile.readText())
             for (index in 0 until saved.length()) {
                 val item = saved.getJSONObject(index)
                 history += HistoryEntry(item.getString("url"), item.optString("title"), item.optLong("visitedAt"))
             }
+            lastHistory = history.toList()
         }
     }
 
@@ -568,18 +604,8 @@ class BrowserStore(context: Context) {
     }
 
     fun flushSaves() {
-        val session: VersionedPayload?
-        val history: VersionedPayload?
-        synchronized(saveLock) {
-            pendingSave?.cancel(false)
-            pendingSave = null
-            session = pendingSessionPayload
-            history = pendingHistoryPayload
-            pendingSessionPayload = null
-            pendingHistoryPayload = null
-        }
-        session?.let(::writeSessionPayload)
-        history?.let(::writeHistoryPayload)
+        // Queue behind any in-flight write, even if it has already taken the pending batch.
+        if (!saveExecutor.isShutdown) saveExecutor.submit { writePending() }.get()
     }
 
     fun close() {
@@ -587,85 +613,101 @@ class BrowserStore(context: Context) {
         saveExecutor.shutdown()
     }
 
-    private fun scheduleSessionSave() {
-        scheduleSave(sessionPayload = sessionJson().toString(), historyPayload = null)
+    private fun scheduleSessionSave(tab: BrowserTab) {
+        synchronized(saveLock) {
+            val session = pendingSession
+            val index = session?.tabs?.indexOfFirst { it.id == tab.id } ?: -1
+            if (session == null || (!tab.incognito && index < 0)) {
+                pendingSession = sessionSnapshot()
+            } else {
+                session.selectedId = persistedSelection()
+                if (!tab.incognito) session.tabs[index] = tab.copy()
+            }
+            scheduleSave()
+        }
     }
 
     private fun scheduleHistorySave() {
-        scheduleSave(sessionPayload = null, historyPayload = historyJson())
+        synchronized(saveLock) {
+            pendingHistory = history.toList()
+            scheduleSave()
+        }
     }
 
-    private fun scheduleSave(sessionPayload: String?, historyPayload: String?) {
-        synchronized(saveLock) {
-            if (saveExecutor.isShutdown) return
-            if (sessionPayload != null) {
-                sessionRevision += 1
-                pendingSessionPayload = VersionedPayload(sessionRevision, sessionPayload)
-            }
-            if (historyPayload != null) {
-                historyRevision += 1
-                pendingHistoryPayload = VersionedPayload(historyRevision, historyPayload)
-            }
-            pendingSave?.cancel(false)
-            pendingSave = saveExecutor.schedule({ flushSaves() }, 150, TimeUnit.MILLISECONDS)
-        }
+    private fun scheduleSave() {
+        val delay = TimeUnit.MILLISECONDS.toNanos(150)
+        saveDeadline = System.nanoTime() + delay
+        if (pendingSave == null && !saveExecutor.isShutdown) scheduleTimer(delay)
+    }
+
+    private fun scheduleTimer(delay: Long) {
+        pendingSave = saveExecutor.schedule({ writePending(deferred = true) }, delay, TimeUnit.NANOSECONDS)
     }
 
     private fun save() {
+        synchronized(saveLock) { pendingSession = sessionSnapshot() }
         flushSaves()
-        val payload = sessionJson().toString()
-        val versioned = synchronized(saveLock) {
-            sessionRevision += 1
-            VersionedPayload(sessionRevision, payload)
-        }
-        writeSessionPayload(versioned)
-    }
-
-    private fun writeSessionPayload(payload: VersionedPayload) {
-        synchronized(saveLock) {
-            if (payload.revision != sessionRevision || payload.payload == lastSessionPayload) return
-            runCatching {
-                directory.mkdirs()
-                writeAtomically(sessionFile, payload.payload)
-                lastSessionPayload = payload.payload
-            }
-        }
-    }
-
-    private fun sessionJson(): JSONObject {
-        return JSONObject().put("selectedId", if (selected?.incognito == true) regularSelection else selectedId)
-                .put("spaces", spaces.toJson { space ->
-                    JSONObject().put("id", space.id).put("name", space.name).put("color", space.color)
-                })
-                .put("tabs", tabs.filterNot { it.incognito }.toJson(::tabJson))
-                .put("archived", archived.toJson(::tabJson))
-                .put("bookmarks", bookmarks.toJson(::bookmarkJson))
-                .put("readingList", readingList.toJson(::readingListJson))
     }
 
     private fun saveHistory() {
+        synchronized(saveLock) { pendingHistory = history.toList() }
         flushSaves()
-        val payload = historyJson()
-        val versioned = synchronized(saveLock) {
-            historyRevision += 1
-            VersionedPayload(historyRevision, payload)
-        }
-        writeHistoryPayload(versioned)
     }
 
-    private fun writeHistoryPayload(payload: VersionedPayload) {
+    private fun writePending(deferred: Boolean = false) {
+        val session: Session?
+        val visits: List<HistoryEntry>?
         synchronized(saveLock) {
-            if (payload.revision != historyRevision || payload.payload == lastHistoryPayload) return
+            val remaining = saveDeadline - System.nanoTime()
+            if (deferred && remaining > 0) {
+                scheduleTimer(remaining)
+                return
+            }
+            if (!deferred) pendingSave?.cancel(false)
+            pendingSave = null
+            session = pendingSession
+            visits = pendingHistory
+            pendingSession = null
+            pendingHistory = null
+        }
+        if (session != null && session != lastSession) {
             runCatching {
-                writeAtomically(historyFile, payload.payload)
-                lastHistoryPayload = payload.payload
+                directory.mkdirs()
+                writeAtomically(sessionFile, session.json().toString())
+                lastSession = session
+            }
+        }
+        if (visits != null && visits != lastHistory) {
+            runCatching {
+                writeAtomically(historyFile, historyJson(visits).toString())
+                lastHistory = visits
             }
         }
     }
 
-    private fun historyJson(): String = history.toJson { item ->
+    private fun persistedSelection() = if (selected?.incognito == true) regularSelection else selectedId
+
+    private fun sessionSnapshot() = Session(
+        persistedSelection(),
+        spaces.map { it.copy() },
+        tabs.mapNotNullTo(ArrayList()) { if (it.incognito) null else it.copy() },
+        archived.map { it.copy() },
+        bookmarks.toList(),
+        readingList.map { it.copy() },
+    )
+
+    private fun Session.json(): JSONObject = JSONObject().put("selectedId", selectedId)
+        .put("spaces", spaces.toJson { space ->
+            JSONObject().put("id", space.id).put("name", space.name).put("color", space.color)
+        })
+        .put("tabs", tabs.toJson(::tabJson))
+        .put("archived", archived.toJson(::tabJson))
+        .put("bookmarks", bookmarks.toJson(::bookmarkJson))
+        .put("readingList", readingList.toJson(::readingListJson))
+
+    private fun historyJson(visits: List<HistoryEntry>) = visits.toJson { item ->
         JSONObject().put("url", item.url).put("title", item.title).put("visitedAt", item.visitedAt)
-    }.toString()
+    }
 
     private fun tabJson(tab: BrowserTab): JSONObject = JSONObject()
         .put("id", tab.id)
@@ -693,6 +735,24 @@ class BrowserStore(context: Context) {
         val temporary = File(file.parentFile, "${file.name}.tmp")
         temporary.writeText(contents)
         if (!temporary.renameTo(file)) file.writeText(contents)
+    }
+}
+
+private class SuggestionQuery(private val term: String) {
+    private val first = term.firstOrNull() ?: '\u0000'
+    private val lower = first.lowercaseChar()
+    private val upper = first.uppercaseChar()
+
+    fun matches(value: String): Boolean {
+        if (term.isEmpty()) return true
+        if (first.code >= 128) return value.contains(term, ignoreCase = true)
+        for (index in 0..value.length - term.length) {
+            // Only rule out ASCII mismatches. Even an ASCII query can match e.g. İ or K.
+            val char = value[index]
+            if (char.code < 128 && char != lower && char != upper) continue
+            if (value.regionMatches(index, term, 0, term.length, ignoreCase = true)) return true
+        }
+        return false
     }
 }
 

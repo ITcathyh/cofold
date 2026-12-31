@@ -41,3 +41,33 @@ With Chrome and `playwright-core` available, `node android/e2e/test_reader.cjs`
 checks reading position, font changes and restoring the original document.
 
 The app package is `dk.kildahl.cra.android`. The first Android release deliberately has no account, sync service or analytics SDK. A future device-to-Mac sync can be added behind a local export/import contract once the Android data model has settled.
+
+## Compare Android performance
+
+From the repository root with the Android SDK and JDK 17 configured, build
+a separate release-mode test APK. Use the same runner and emulator for both
+versions. Pass another checkout's Android directory to measure an earlier build,
+for example `android/e2e/perf/build.sh ../baseline/android`. The script only
+modifies a temporary copy and signs the benchmark package with the debug key.
+
+```sh
+android/e2e/perf/build.sh
+adb install -r build/android/benchmark.apk
+adb shell pm clear dk.kildahl.cra.android.benchmark
+adb shell cmd package compile -m speed -f dk.kildahl.cra.android.benchmark
+adb shell am instrument -w dk.kildahl.cra.android.benchmark/dk.kildahl.cra.android.BrowserPerf
+```
+
+Expect `INSTRUMENTATION_CODE: -1`. Discard iterations 0 and 1 and compare
+the median of iterations 2 through 8. Each row reports elapsed nanoseconds,
+main-thread CPU nanoseconds, ART bytes allocated across the process and
+session/history payload bytes written to temporary files. Allocation counters
+are approximate. They do not measure resident memory.
+
+The fixture has 64 tabs, 500 visits and 600 bookmarks. Each iteration queries
+suggestions 100 times, checks 5,000 resource URLs, updates 32 tabs and visits,
+and closes the other 63 tabs. Both storage cases wait for writes to finish.
+The UI cases lay out the history sheet once, change and lay out the address
+field 30 times, open and lay out the overview six times and move the grid 20
+times. They measure synchronous work through layout, excluding GPU presentation
+and external network latency.

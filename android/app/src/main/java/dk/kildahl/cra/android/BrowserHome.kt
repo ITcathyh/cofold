@@ -124,8 +124,8 @@ private fun MainActivity.homeShortcuts(): View = with(ui) {
 
 private fun MainActivity.homePages(): View = with(ui) {
     val tabs = activeTabs
-    val pinned = tabs.filter { it.pinned }.distinctBy { it.url }
-    val used = pinned.mapTo(mutableSetOf()) { it.url }
+    val used = HashSet<String>()
+    val pinned = tabs.filter { it.pinned && used.add(it.url) }
     val recent = store.history.asSequence().filter {
         (it.url.startsWith("https://") || it.url.startsWith("http://")) && used.add(it.url)
     }.take(3).toList()
