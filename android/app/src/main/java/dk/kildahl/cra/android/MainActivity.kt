@@ -993,18 +993,53 @@ class MainActivity : Activity() {
     }
 
     private fun showHistory() {
-        val entries = store.history.toList()
-        if (entries.isEmpty()) {
+        if (store.history.isEmpty()) {
             Toast.makeText(this, "History is empty", Toast.LENGTH_SHORT).show()
             return
         }
-        val labels = entries.map { "${it.title}\n${BrowserSearch.display(it.url)}" }.toTypedArray()
-        AlertDialog.Builder(this)
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(4), dp(20), 0)
+        }
+        val search = EditText(this).apply {
+            setSingleLine(true)
+            hint = "Search history"
+            contentDescription = "Search history"
+            setTextColor(ink)
+            setHintTextColor(muted)
+            background = rounded(surface, 22f, 0x18000000)
+            setPadding(dp(16), 0, dp(16), 0)
+        }
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        content.addView(search, marginParams(height = 46))
+        content.addView(list, marginParams(top = 8))
+        lateinit var dialog: AlertDialog
+        fun refresh() {
+            list.removeAllViews()
+            val entries = store.searchHistory(search.text.toString()).take(30)
+            if (entries.isEmpty()) {
+                list.addView(label("No matching pages", 14f, muted), marginParams(top = 12))
+            } else {
+                entries.forEach { entry ->
+                    val row = savedPageRow(entry.title, entry.url)
+                    row.setOnClickListener { dialog.dismiss(); openUrl(entry.url) }
+                    list.addView(row, marginParams(top = 4))
+                }
+            }
+        }
+        search.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(text: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(text: CharSequence?, start: Int, before: Int, count: Int) = refresh()
+            override fun afterTextChanged(editable: Editable?) = Unit
+        })
+        dialog = AlertDialog.Builder(this)
             .setTitle("History")
-            .setItems(labels) { _, which -> openUrl(entries[which].url) }
+            .setView(content)
             .setNegativeButton("Close", null)
             .setNeutralButton("Clear") { _, _ -> store.clearHistory(); showHomeAfterDialog() }
-            .show()
+            .create()
+        refresh()
+        dialog.show()
     }
 
     private fun showSpaces() {
