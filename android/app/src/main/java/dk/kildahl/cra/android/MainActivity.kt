@@ -122,8 +122,10 @@ class MainActivity : Activity() {
             runCatching {
                 contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
             }.getOrNull()?.let { contents ->
-                Toast.makeText(this, if (store.importData(contents)) "Data imported" else "Could not import that file", Toast.LENGTH_SHORT).show()
-                showSelectedTab()
+                val imported = store.importData(contents)
+                if (imported) disposeAllWebViews()
+                Toast.makeText(this, if (imported) "Data imported" else "Could not import that file", Toast.LENGTH_SHORT).show()
+                if (imported) showSelectedTab()
             }
         } else if (requestCode == exportRequestCode && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
@@ -171,8 +173,8 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
-        webViews.values.toList().forEach { it.destroy() }
-        webViews.clear()
+        disposeAllWebViews()
+        if (::store.isInitialized) store.close()
         super.onDestroy()
     }
 
@@ -186,6 +188,7 @@ class MainActivity : Activity() {
         if (page != null && page.canGoBack()) {
             page.goBack()
         } else if (!selected.url.startsWith("about:")) {
+            disposeWebView(selected.id)
             store.archive(selected.id)
             showSelectedTab()
         } else {
@@ -477,6 +480,7 @@ class MainActivity : Activity() {
         }
         if (allowClose) {
             row.addView(iconButton("×", "Close tab") {
+                disposeWebView(tab.id)
                 store.close(tab.id)
                 refreshTabOverlay()
                 showSelectedTab()
@@ -501,14 +505,32 @@ class MainActivity : Activity() {
         return row
     }
 
+    private fun disposeWebView(tabId: String) {
+        val view = webViews.remove(tabId) ?: return
+        if (view === currentWebView) {
+            webHost.removeView(view)
+            currentWebView = null
+        }
+        view.stopLoading()
+        view.onPause()
+        view.removeJavascriptInterface("Cofold")
+        view.removeAllViews()
+        view.destroy()
+    }
+
+    private fun disposeAllWebViews() {
+        webViews.keys.toList().forEach(::disposeWebView)
+        currentWebView = null
+    }
+
     private fun showSelectedTab() {
         val tab = store.selected ?: return
         loadingProgress.visibility = View.GONE
-        currentWebView?.let { webHost.removeView(it) }
-        currentWebView = null
         homeSurface.visibility = View.GONE
 
         if (tab.url.startsWith("about:")) {
+            currentWebView?.let { webHost.removeView(it) }
+            currentWebView = null
             root.removeView(homeSurface)
             homeSurface = buildHomeSurface()
             root.addView(homeSurface, 1, contentAnchoredParams())
@@ -517,8 +539,14 @@ class MainActivity : Activity() {
         } else {
             CookieManager.getInstance().setAcceptCookie(!tab.incognito)
             val view = webViews[tab.id] ?: createWebView(tab).also { webViews[tab.id] = it }
-            currentWebView = view
-            webHost.addView(view, FrameLayout.LayoutParams(-1, -1))
+            if (currentWebView !== view) {
+                currentWebView?.let { webHost.removeView(it) }
+                currentWebView = view
+            }
+            if (view.parent !== webHost) {
+                (view.parent as? ViewGroup)?.removeView(view)
+                webHost.addView(view, FrameLayout.LayoutParams(-1, -1))
+            }
             view.visibility = if (tab.incognito && preferences.privateTabsLocked && !privateTabsUnlocked) View.GONE else View.VISIBLE
             if (view.url == null || view.url != tab.url) view.loadUrl(tab.url)
             renderAddress(tab.url)
@@ -729,10 +757,15 @@ class MainActivity : Activity() {
         if (destination.startsWith("http://") || destination.startsWith("https://")) {
             store.update(selected.id, url = destination)
             val view = webViews[selected.id] ?: createWebView(selected).also { webViews[selected.id] = it }
-            currentWebView?.let { webHost.removeView(it) }
-            currentWebView = view
+            if (currentWebView !== view) {
+                currentWebView?.let { webHost.removeView(it) }
+                currentWebView = view
+            }
             homeSurface.visibility = View.GONE
-            webHost.addView(view, FrameLayout.LayoutParams(-1, -1))
+            if (view.parent !== webHost) {
+                (view.parent as? ViewGroup)?.removeView(view)
+                webHost.addView(view, FrameLayout.LayoutParams(-1, -1))
+            }
             view.loadUrl(destination)
             renderAddress(destination)
         } else {
@@ -887,7 +920,7 @@ class MainActivity : Activity() {
             .setPositiveButton("Close") { _, _ ->
                 store.tabs.toList().filter { it.id != store.selectedId }.forEach {
                     if (it.incognito) store.close(it.id) else store.archive(it.id)
-                    webViews.remove(it.id)?.destroy()
+                    disposeWebView(it.id)
                 }
                 refreshTabOverlay()
                 showSelectedTab()
@@ -1366,11 +1399,15 @@ class MainActivity : Activity() {
             }
         }
         if (address.hasFocus()) {
-            address.setText(url.takeUnless { it.startsWith("about:") }.orEmpty())
+            setAddressTextIfChanged(url.takeUnless { it.startsWith("about:") }.orEmpty())
         } else {
-            address.setText(BrowserSearch.display(url))
+            setAddressTextIfChanged(BrowserSearch.display(url))
         }
-        address.setSelection(address.length())
+    }
+
+    private fun setAddressTextIfChanged(value: String) {
+        if (address.text.toString() != value) address.setText(value)
+        if (address.selectionStart != address.length()) address.setSelection(address.length())
     }
 
     private fun showPageSecurity() {
