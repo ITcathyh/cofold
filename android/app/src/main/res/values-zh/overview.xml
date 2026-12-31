@@ -1,0 +1,10 @@
+<resources>
+    <string name="overview_open">打开标签页</string>
+    <string name="overview_search">搜索当前空间</string>
+    <string name="overview_end_search">结束搜索</string>
+    <string name="overview_no_matches">没有匹配的标签页</string>
+    <string name="overview_other_words">试试标题或网址中的其他词</string>
+    <string name="overview_empty">这个空间还没有标签页</string>
+    <string name="overview_empty_private">还没有无痕标签</string>
+    <string name="overview_start">点下方的加号开始浏览</string>
+</resources>

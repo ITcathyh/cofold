@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_regular">普通浏览</string>
+    <string name="home_private">无痕浏览</string>
+    <string name="home_private_title">本次浏览不计入历史</string>
+    <string name="home_private_detail">无痕标签关闭后不会进入归档。网站和网络服务商仍可能看到你的访问。</string>
+    <string name="home_pinned">已固定</string>
+    <string name="home_continue">继续浏览</string>
+    <string name="home_all">全部</string>
+    <string name="home_empty">最近浏览过的网页会显示在这里。</string>
+    <string name="home_just_now">刚刚</string>
+    <string name="home_visit">%1$s · %2$s</string>
+</resources>

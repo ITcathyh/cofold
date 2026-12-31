@@ -1,0 +1,5 @@
+<resources>
+    <string name="reader_exit">退出</string>
+    <string name="reader_smaller">减小字号</string>
+    <string name="reader_larger">增大字号</string>
+</resources>

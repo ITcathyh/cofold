@@ -1,0 +1,23 @@
+<resources>
+    <string name="panels_library">资料库</string>
+    <string name="panels_bookmark">加书签</string>
+    <string name="panels_bookmarked">已收藏</string>
+    <string name="panels_read_later">稍后读</string>
+    <string name="panels_saved">已加入</string>
+    <string name="panels_remove_bookmark">移除书签</string>
+    <string name="panels_remove_reading">从稍后读移除</string>
+    <string name="panels_search_bookmarks">搜索书签</string>
+    <string name="panels_search_reading">搜索稍后读</string>
+    <string name="panels_search_history">搜索历史记录</string>
+    <string name="panels_search_archive">搜索归档</string>
+    <string name="panels_restore">恢复</string>
+    <string name="panels_read">已读</string>
+    <string name="panels_unread">未读</string>
+    <string name="panels_remove">移除 %1$s</string>
+    <string name="panels_confirm_clear">清空「%1$s」中的所有内容？</string>
+    <string name="panels_empty">这里还没有内容</string>
+    <string name="panels_empty_bookmarks">在网页菜单里点「加书签」，就能把网页保存在这里。</string>
+    <string name="panels_empty_reading">在网页菜单里点「稍后读」，就能把文章保存在这里。</string>
+    <string name="panels_empty_history">用普通标签页浏览过的网页会出现在这里。</string>
+    <string name="panels_empty_archive">关闭的普通标签页会保留在这里。</string>
+</resources>
