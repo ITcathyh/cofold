@@ -55,7 +55,6 @@ final class SidebarStore {
     @ObservationIgnored private var typedHostsKept: (version: Int, profile: UUID?, hosts: Set<String>)?
     /// archive.json is by far the largest file; it is written only when the archive changed.
     @ObservationIgnored private var archiveChanged = false
-    @ObservationIgnored private var archiveOnDisk = false // Both quit snapshots can reuse unchanged archive and history files.
     @ObservationIgnored private var historyOnDisk: FileStamp?
     @ObservationIgnored private var historySnapshotVersion: Int?
     @ObservationIgnored private var sidebarSnapshotKey: DocumentKey?
@@ -507,7 +506,6 @@ extension SidebarStore {
             // archive.json whole (ArchiveGrowth).
             archiveChanged = false
             archiveGrowth = ArchiveGrowth(added: diskArchive.recentCount)
-            archiveOnDisk = diskArchive.recentCount == 0
         }
         if pending.archiveSaveNow {
             archiveChanged = false
@@ -715,7 +713,6 @@ extension SidebarStore {
 
     private func archiveDidChange() {
         archiveChanged = true; archiveVersion &+= 1
-        archiveOnDisk = false
         // The whole file, unless `archiveInFront` says it was only that.
         archiveGrowth = ArchiveGrowth()
         // An entry that leaves the archive (overflow, Remove, Clear, browsing data, auto-archive passes) takes its
@@ -817,7 +814,7 @@ extension SidebarStore {
         if sidebarFile.isWaiting || sidebarSnapshotKey != documentKey || !sidebarFile.latestSnapshotIsSaved {
             sidebarFile.saveNow(sidebarSnapshot())
         }
-        archiveOnDisk = archiveFile.saveNow(archive, unchanged: archiveOnDisk)
+        archiveFile.saveNow(archive, added: archiveGrowth.added)
         archiveGrowth = ArchiveGrowth(added: 0)
         if !keepsSavedWindows { prefsStore.saveNow(cleanPrefs) }
         settingsStore.saveNow(settings)
@@ -6203,16 +6200,17 @@ final class ArchiveFile: @unchecked Sendable {
     }
 
     /// Writes archive.json whole before returning (quit, cleared history).
-    @discardableResult
-    func saveNow(_ archive: [ArchivedItem], unchanged: Bool = false) -> Bool {
+    func saveNow(_ archive: [ArchivedItem], added: Int? = nil) {
         _ = take()
-        return persistenceQueue.sync {
-            if unchanged, let base, FileStamp(whole.url) == base.stamp {
+        persistenceQueue.sync {
+            // After any background write, reuse the whole file only if it already includes every addition.
+            // A nil count means some other edit, so it always needs a full save.
+            if let added, added == alreadyInBase, let base, FileStamp(whole.url) == base.stamp {
+                alreadyInBase = 0 // The caller restarts its count after saveNow.
                 removeRecent()
             } else {
                 write(archive, added: nil)
             }
-            return base != nil
         }
     }
 

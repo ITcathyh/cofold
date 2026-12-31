@@ -437,15 +437,16 @@ final class JSONStore<T: Codable>: @unchecked Sendable {
         let bak = url.appendingPathExtension("bak")
         let tmp = dir.appendingPathComponent(".\(url.lastPathComponent).tmp-\(UUID().uuidString)")
         let bakTmp = dir.appendingPathComponent(".\(url.lastPathComponent).bak.tmp-\(UUID().uuidString)")
-        try data.write(to: tmp)
+        // A failed write or copy can leave a partial file behind.
         defer { unlink(tmp.path) }
+        try data.write(to: tmp)
         if exists {
-            if link(url.path, bakTmp.path) != 0 {
-                try fm.copyItem(at: url, to: bakTmp)
-            }
             // Retrying after an interrupted save can leave both names on the same inode.
             // In that case rename succeeds without removing the temporary link.
             defer { unlink(bakTmp.path) }
+            if link(url.path, bakTmp.path) != 0 {
+                try fm.copyItem(at: url, to: bakTmp)
+            }
             guard rename(bakTmp.path, bak.path) == 0 else {
                 throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
             }

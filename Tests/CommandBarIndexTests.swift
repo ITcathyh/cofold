@@ -24,6 +24,7 @@ enum CommandBarIndexTests {
         prepareIndexCoalescesAndEvictDropsCache()
         cachedHistoryURLSetAndTopKNarrowing()
         archivedCompletionBelowCutoff()
+        openTabCompletionAndCustomTitles()
         multiWordPagesKeepTheirRank()
         localResultCacheAvoidsRescanOnAsyncCallbacks()
         deleteArchivedTabAndQuickActions()
@@ -281,6 +282,52 @@ enum CommandBarIndexTests {
         check(narrowed.items.first?.url == second, "the other host is still available to the next keystroke")
         let www = engine.suggestions(for: "www.zeb", mode: .newTab, currentTabID: nil)
         check(www.inlineCompletion == "www.zebra-first.test", "a typed www prefix completes the full host")
+    }
+
+    @MainActor
+    private static func openTabCompletionAndCustomTitles() {
+        let store = AppComposition(clock: ManualScheduler()).store
+        let bindings = KeyBindingRegistry()
+        defer { withExtendedLifetime(bindings) {} }
+        let engine = SuggestionEngine(store: store, bindings: bindings)
+        let space = store.orderedSpaces[0].id
+        let target = store.createTab(url: "https://WWW.Quokka.test/Path/", title: "Other", in: space, select: false)
+        for i in 0..<80 {
+            store.createTab(url: "https://example.test/\(i)", title: "Quokka \(i)", in: space, select: false)
+        }
+        func query(_ q: String) -> SuggestionResult {
+            engine.suggestions(for: q, mode: .newTab, currentTabID: nil)
+        }
+        for q in ["q", "quo", "quo"] { // The repeated query reuses the local results.
+            let result = query(q)
+            check(result.inlineCompletion == "quokka.test/Path" && result.items.first?.tabID == target.id
+                  && result.completionRowID == result.items.first?.id, "an open tab below the visible rows completes \(q)")
+        }
+        check(query("www.quo").inlineCompletion == "www.quokka.test", "www keeps the full host")
+        store.updateTab(target.id, url: "https://other.test/Path/")
+        check(query("quo").inlineCompletion == nil, "navigating the tab drops its old completion")
+        let ranked = query("quo").items.compactMap(\.tabID)
+        let scoped = engine.suggestions(for: "quo", inTabsOf: space, currentTabID: ranked.first).items
+        let eligible = store.visibleTabs(in: space).filter { $0.id != ranked.first && $0.displayTitle.hasPrefix("Quokka") }
+        check(scoped.compactMap(\.tabID) == eligible.prefix(15).map(\.id) && scoped.allSatisfy { $0.spaceID == space },
+              "a scoped tie keeps sidebar order and skips the current tab")
+        let named = store.createTab(url: "https://a.test", title: "Page", customTitle: "CAFE\u{301} 文档", in: space, select: false)
+        let page = store.createTab(url: "https://b.test", title: "Café 文档", customTitle: "", in: space, select: false)
+        let matches = query("café").items.filter { $0.tabID == named.id || $0.tabID == page.id }
+        check(matches.compactMap(\.tabID) == [named.id, page.id] && matches[0].score == matches[1].score + 40,
+              "only the nonempty custom title gets a prefix boost, including canonical equivalents")
+
+        store.settings.commandBarCurrentSpaceOnly = false
+        let blank = store.addBlankWindow(frame: nil)
+        let work = store.createSpace(title: "Work", emoji: "", focus: false)
+        store.setProfile(store.createProfile(name: "Work").id, forSpace: work.id)
+        store.updateTab(target.id, url: "https://quokka.test/Path/")
+        check(query("quo").inlineCompletion == "quokka.test/Path", "the regular window completes its tab")
+        engine.prepareIndex(spaceShown: work.id)
+        store.activeWindowID = blank.id
+        let rebuilt = query("quo")
+        check(!rebuilt.items.contains { $0.tabID == target.id } && rebuilt.inlineCompletion == nil,
+              "a blank window never reuses a regular window's tab or completion after an index rebuild")
     }
 
     @MainActor

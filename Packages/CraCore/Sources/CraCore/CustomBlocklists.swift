@@ -272,26 +272,27 @@ public struct ParsedBlocklist: Equatable {
     /// (localhost) or anything with a path, wildcard or other character a host can't have.
     static func domain(_ word: Substring) -> String? {
         // By bytes: big lists such as EasyList ask this hundreds of thousands of times.
-        var bytes: [UInt8] = []
-        bytes.reserveCapacity(word.utf8.count)
-        for byte in word.utf8 {
+        let dot = UInt8(ascii: ".")
+        var bytes = word.utf8
+        while bytes.last == dot { bytes.removeLast() }
+        guard bytes.count <= 253, bytes.first != dot, bytes.first != UInt8(ascii: "-") else { return nil }
+        var hasDot = false, previousDot = false, numeric = true
+        for byte in bytes {
             switch byte {
-            case UInt8(ascii: "a")...UInt8(ascii: "z"), UInt8(ascii: "0")...UInt8(ascii: "9"),
-                 UInt8(ascii: "-"), UInt8(ascii: "."), UInt8(ascii: "_"):
-                bytes.append(byte)
-            case UInt8(ascii: "A")...UInt8(ascii: "Z"):
-                bytes.append(byte + 32)
-            default:
-                return nil
+            case dot:
+                guard !previousDot else { return nil }
+                hasDot = true
+            case UInt8(ascii: "0")...UInt8(ascii: "9"): break
+            case UInt8(ascii: "a")...UInt8(ascii: "z"), UInt8(ascii: "A")...UInt8(ascii: "Z"),
+                 UInt8(ascii: "-"), UInt8(ascii: "_"):
+                numeric = false
+            default: return nil
             }
+            previousDot = byte == dot
         }
-        while bytes.last == UInt8(ascii: ".") { bytes.removeLast() }
-        guard bytes.count <= 253, bytes.contains(UInt8(ascii: ".")), bytes.first != UInt8(ascii: "."), bytes.first != UInt8(ascii: "-")
-        else { return nil }
-        for index in bytes.indices.dropFirst() where bytes[index] == UInt8(ascii: ".") && bytes[index - 1] == UInt8(ascii: ".") { return nil }
-        let name = String(decoding: bytes, as: UTF8.self)
-        guard !isAddress(Substring(name)), name != "localhost.localdomain" else { return nil }
-        return name
+        guard hasDot, !numeric else { return nil }
+        let name = String(decoding: bytes, as: UTF8.self).lowercased()
+        return name == "localhost.localdomain" ? nil : name
     }
 }
 
@@ -377,13 +378,25 @@ public struct CachedBlocklist: Equatable, Sendable {
         lines.append("# skipped: \(skippedRules)")
         if hasNetworkSource { lines.append("# network-format: " + Self.formatVersion) }
         if isStandardSubset { lines.append("# standard-subset: 1") }
-        if let sourceHosts {
-            lines.append("# separate-hosts: 1")
-            lines.append(contentsOf: sourceHosts.map { "# host: " + $0 })
+        if sourceHosts != nil { lines.append("# separate-hosts: 1") }
+
+        // Append straight to the cache text instead of allocating a prefixed copy of every rule.
+        var result = lines.joined(separator: "\n") + "\n"
+        let sections = [("# host: ", sourceHosts ?? []), ("# net: ", networkRules), ("# hide: ", hidingRules), ("", domains)]
+        var size = result.utf8.count
+        for (prefix, entries) in sections {
+            size += (prefix.utf8.count + 1) * entries.count
+            for entry in entries { size += entry.utf8.count }
         }
-        lines.append(contentsOf: networkRules.map { "# net: " + $0 })
-        lines.append(contentsOf: hidingRules.map { "# hide: " + $0 })
-        return (lines + domains).joined(separator: "\n") + "\n"
+        result.reserveCapacity(size)
+        for (prefix, entries) in sections {
+            for entry in entries {
+                if !prefix.isEmpty { result += prefix }
+                result += entry
+                result += "\n"
+            }
+        }
+        return result
     }
 
     /// Reads a file `text` wrote; nil without its url and fetched lines.
@@ -393,26 +406,43 @@ public struct CachedBlocklist: Equatable, Sendable {
         var fetched: Date?
         var skipped = 0
         var domains: [String] = []
-        for raw in text.split(whereSeparator: \.isNewline) {
-            let line = String(raw)
+        // The writer uses a single space before each key and value. Other spacing needs Unicode trimming.
+        func trimmed(_ input: Substring) -> Substring {
+            let field = input.first == " " ? input.dropFirst() : input
+            if let first = field.utf8.first, (33...126).contains(first),
+               let last = field.utf8.last, (33...126).contains(last) { return field }
+            return input.trimmingCharacters(in: .whitespaces)[...]
+        }
+        var rest = text[...]
+        while !rest.isEmpty {
+            // Scan the usual ASCII cache by byte. A non-ASCII line may contain a Unicode separator.
+            var end = rest.utf8.firstIndex { (10...13).contains($0) || $0 >= 128 } ?? rest.endIndex
+            if end < rest.endIndex, rest.utf8[end] >= 128 {
+                end = rest.firstIndex(where: \.isNewline) ?? rest.endIndex
+            }
+            let line = rest[..<end]
+            rest = rest[end...].dropFirst()
             guard line.hasPrefix("#") else {
-                if let d = ParsedBlocklist.domain(Substring(line)) { domains.append(d) }
+                if let d = ParsedBlocklist.domain(line) { domains.append(d) }
                 continue
             }
-            let body = line.dropFirst().trimmingCharacters(in: .whitespaces)
-            func value(_ key: String) -> String? {
-                body.hasPrefix(key + ":") ? body.dropFirst(key.count + 1).trimmingCharacters(in: .whitespaces) : nil
+            let body = trimmed(line.dropFirst())
+            guard let colon = body.firstIndex(of: ":") else { continue }
+            let value = trimmed(body[body.index(after: colon)...])
+            switch body[..<colon] {
+            case "hide": hidingRules.append(String(value))
+            case "separate-hosts" where value == "1": sourceHosts = []
+            case "host":
+                if let domain = ParsedBlocklist.domain(value) { sourceHosts?.append(domain) }
+            case "net": networkRules.append(String(value))
+            case "network-format" where value == Self.formatVersion: hasNetworkSource = true
+            case "standard-subset" where value == "1": isStandardSubset = true
+            case "url": url = String(value)
+            case "title": title = String(value)
+            case "fetched": fetched = Self.dateFormatter().date(from: String(value))
+            case "skipped": skipped = Int(value) ?? 0
+            default: break
             }
-            if let v = value("hide") { hidingRules.append(v) }
-            else if value("separate-hosts") == "1" { sourceHosts = [] }
-            else if let v = value("host"), let domain = ParsedBlocklist.domain(v[...]) { sourceHosts?.append(domain) }
-            else if let v = value("net") { networkRules.append(v) }
-            else if value("network-format") == Self.formatVersion { hasNetworkSource = true }
-            else if value("standard-subset") == "1" { isStandardSubset = true }
-            else if let v = value("url") { url = v }
-            else if let v = value("title") { title = v }
-            else if let v = value("fetched") { fetched = Self.dateFormatter().date(from: v) }
-            else if let v = value("skipped") { skipped = Int(v) ?? 0 }
         }
         guard let url, let fetched else { return nil }
         self.url = url

@@ -11,6 +11,7 @@ enum SiteIconLoaderTests {
     /// test in a process and data folder of its own: `--list` names them, an argument runs one.
     static let tests: [(String, @MainActor () async -> Void)] = [
         ("fetch", anUnopenedTabGetsItsSitesIconAndTheEnginesReplacesIt),
+        ("shared-section", rowsWaitingOnOneSectionShareItsFetch),
         ("race", anIconThatArrivesDuringTheFetchStays),
         ("svg", anSVGIconIsDrawnSmall),
         ("large", anIconTooLargeToDownloadIsSkipped),
@@ -121,6 +122,26 @@ enum SiteIconLoaderTests {
         expect(site.paths.count == 2, "a site is asked once a launch")
     }
 
+    @MainActor private static func rowsWaitingOnOneSectionShareItsFetch() async {
+        let site = await LocalSite(pages: ["/favicon.ico": .png(png(blue, side: 16))])
+        let cache = FaviconCache(), loader = SiteIconLoader()
+        let host = "127.0.0.1:\(site.port)"
+        let key = host + "/docs"
+        let row = SiteIconQueue.Row(url: "http://\(host)/docs/1", iconKey: key + "#tab-1", incognito: false)
+        let other = SiteIconQueue.Row(url: "http://\(host)/docs/2", iconKey: key + "#tab-2", incognito: false)
+        cache.store(NSImage(data: png(orange, side: 16)!)!, forKey: key, persist: false)
+        loader.want(row, into: cache) { expect(false, "a cached section needs no completion") }
+        cache.reset()
+        var callbacks: [Int] = []
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            loader.want(row, into: cache) { callbacks.append(1) }
+            loader.want(other, into: cache) { callbacks.append(2); done.resume() }
+        }
+        expect(callbacks == [1, 2], "both rows finish in request order")
+        expect(site.paths == ["/docs", "/favicon.ico"], "the section is fetched once after a cache reset: \(site.paths)")
+        expect(cache.image(forKey: other.iconKey).map(color) == blue, "the other tab sees the same section icon")
+    }
+
     @MainActor private static func anIconThatArrivesDuringTheFetchStays() async {
         let site = await LocalSite(pages: ["/favicon.ico": .png(png(orange, side: 16))])
         let cache = FaviconCache(), loader = SiteIconLoader()
@@ -178,14 +199,16 @@ enum SiteIconLoaderTests {
 
     @MainActor private static func unusableIconsAreSkippedAtTheirHeaders() async {
         let site = await LocalSite(pages: [
-            "/": .html(#"<link rel=icon href=/missing><link rel=icon href=/huge>"#),
+            "/": .html(#"<link rel=icon href=/missing><link rel=icon href=/mixed><link rel=icon href=/huge>"#),
             "/missing": .init(type: "text/html", body: Data(), reply: .stallDuringBody(status: 404, length: 65536)),
+            "/mixed": .init(type: "text/html", body: Data(), reply: .stallDuringBody(status: 404, length: 65536,
+                                                                                   cacheControl: "no-store, no-cache, must-revalidate")),
             "/huge": .init(type: "image/png", body: Data(), reply: .stallDuringBody(status: 200, length: SiteIconLoader.iconLimit + 1)),
             "/favicon.ico": .png(png(blue, side: 16)),
         ])
         let cache = FaviconCache(), loader = SiteIconLoader(deadline: .seconds(5))
         await fetch(loader, "http://127.0.0.1:\(site.port)/", into: cache)
-        expect(site.paths == ["/", "/missing", "/huge", "/favicon.ico"], "unusable icons do not hold the fetch slot: \(site.paths)")
+        expect(site.paths == ["/", "/missing", "/mixed", "/huge", "/favicon.ico"], "unusable icons do not hold the fetch slot: \(site.paths)")
         expect(cache.image(forKey: "127.0.0.1").map(color) == blue, "the fallback icon still loads")
     }
 
@@ -756,7 +779,7 @@ final class LocalSite: @unchecked Sendable {
     struct Page {
         /// What the site does once it has read the request: answers, redirects to a path, closes the
         /// connection, or keeps it open.
-        enum Reply: Equatable { case answer, redirect(String), drop, hang, stallDuringBody(status: Int, length: Int) }
+        enum Reply: Equatable { case answer, redirect(String), drop, hang, stallDuringBody(status: Int, length: Int, cacheControl: String = "no-store") }
         var type: String
         var body: Data
         var reply = Reply.answer
@@ -815,8 +838,8 @@ final class LocalSite: @unchecked Sendable {
         if case .redirect(let to)? = page?.reply { status = "302 Found\r\nLocation: \(to)" }
         var body = page?.body ?? Data()
         var length = body.count
-        if case .stallDuringBody(let code, let total)? = page?.reply {
-            status = "\(code) Test\r\nCache-Control: no-store"
+        if case .stallDuringBody(let code, let total, let control)? = page?.reply {
+            status = "\(code) Test\r\nCache-Control: \(control)"
             length = total
             // URLSession may wait for the first bytes before delivering the response headers.
             body = Data(count: 4096)

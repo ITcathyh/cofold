@@ -70,6 +70,17 @@ struct CommandBarDedupeTests {
         #expect(CommandBarDedupe.kept(rows).map(\.index) == [1])
     }
 
+    @Test func mergedPagesKeepTheirFirstPositionInATie() {
+        let rows = [Row(keys: ["a"], score: -3, isOpenTab: false),
+                    Row(keys: ["b"], score: -1, isOpenTab: false),
+                    Row(keys: ["c"], score: -4, isOpenTab: true),
+                    Row(keys: ["c", "a"], score: -1, isOpenTab: false),
+                    Row(keys: ["c"], score: -2, isOpenTab: true)]
+        let kept = CommandBarDedupe.kept(rows)
+        #expect(kept.map(\.index) == [4, 1])
+        #expect(kept.map(\.score) == [-1, -1])
+    }
+
     /// Different pages all stay, best first; equal scores keep their order.
     @Test func distinctRowsStayInScoreOrder() {
         let rows = [Row(keys: ["a"], score: 50, isOpenTab: false), Row(keys: ["b"], score: 70, isOpenTab: true), Row(keys: ["c"], score: 50, isOpenTab: false)]

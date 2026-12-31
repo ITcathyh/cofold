@@ -269,31 +269,33 @@ public enum CommandBarDedupe {
             return i
         }
         var byKey: [String: Int] = [:]
+        byKey.reserveCapacity(rows.count)
         for (i, row) in rows.enumerated() {
             for k in row.keys {
-                if let j = byKey[k] {
+                if let j = byKey.updateValue(i, forKey: k) {
                     let (a, b) = (root(i), root(j))
                     if a != b { parent[max(a, b)] = min(a, b) }
-                } else {
-                    byKey[k] = i
                 }
             }
         }
-        var best: [Int: (index: Int, score: Double)] = [:]
-        var order: [Int] = []
+        // A root is always the first member we visit. Its slot stays fixed even if
+        // a later open tab wins the page, so a stable sort preserves the group's tie order.
+        var slot = [Int](repeating: 0, count: rows.count)
+        var best: [(index: Int, score: Double)] = []
+        best.reserveCapacity(rows.count)
         for (i, row) in rows.enumerated() {
             let g = root(i)
-            guard let held = best[g] else {
-                best[g] = (i, row.score)
-                order.append(g)
+            if g == i {
+                slot[g] = best.count
+                best.append((i, row.score))
                 continue
             }
+            let held = best[slot[g]]
             let current = rows[held.index]
             let wins = row.isOpenTab != current.isOpenTab ? row.isOpenTab : row.score > current.score
-            best[g] = (wins ? i : held.index, max(held.score, row.score))
+            best[slot[g]] = (wins ? i : held.index, max(held.score, row.score))
         }
-        return order.enumerated().map { (offset: $0.offset, kept: best[$0.element]!) }
-            .sorted { a, b in a.kept.score != b.kept.score ? a.kept.score > b.kept.score : a.offset < b.offset }
-            .map(\.kept)
+        best.sort { $0.score > $1.score }
+        return best
     }
 }

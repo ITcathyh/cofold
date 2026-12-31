@@ -89,6 +89,52 @@ struct CustomBlocklistTests {
         #expect(CachedBlocklist(text: "a.example\nb.example\n") == nil)
     }
 
+    @Test func cachedRulesKeepTheirFileFormatAndOrder() {
+        let list = CachedBlocklist(
+            url: "fixture", title: "广告", fetched: Date(timeIntervalSince1970: 0),
+            domains: ["one.example", "two.example"], hidingRules: ["##.ad", "##.广告"],
+            networkRules: ["||one.example^", "@@||two.example^"], isStandardSubset: true,
+            sourceHosts: ["two.example"], skippedRules: 7
+        )
+        let expected = """
+        # Cra block list (added in Settings). One domain per line; a domain also blocks its subdomains.
+        # url: fixture
+        # title: 广告
+        # fetched: 1970-01-01T00:00:00Z
+        # skipped: 7
+        # network-format: 5
+        # standard-subset: 1
+        # separate-hosts: 1
+        # host: two.example
+        # net: ||one.example^
+        # net: @@||two.example^
+        # hide: ##.ad
+        # hide: ##.广告
+        one.example
+        two.example
+
+        """
+        #expect(list.text.utf8.elementsEqual(expected.utf8))
+        #expect(CachedBlocklist(text: expected) == list)
+    }
+
+    @Test func cachedRulesAcceptMixedNewlinesAndWhitespaceWithoutRelaxingDomains() throws {
+        let text = "#\turl:\u{a0}fixture \r\n# fetched: 1970-01-01T00:00:00Z\r# network-format: 4\n\n"
+            + "#host: ignored.example\u{b}# separate-hosts: 1\u{c}# host:\tOK.example...\u{85}"
+            + "# host: a..example\u{2028}#\u{3000}net:  ||广告.example^  \u{2029}#hide:\t##a[href^='https:']\t\n"
+            + "# net : invalid\n# net:\t\n# skipped: invalid\n spaced.example\n127.0.0.1\nLOCALHOST.LOCALDOMAIN\n"
+            + "a..example\n-ads.example\nbad.example/path\nbücher.example\nADS.example.\nlast.example"
+        let list = try #require(CachedBlocklist(text: text))
+        #expect(list.url == "fixture")
+        #expect(!list.hasNetworkSource)
+        #expect(list.sourceHosts == ["ok.example"])
+        #expect(list.networkRules == ["||广告.example^", ""])
+        #expect(list.hidingRules == ["##a[href^='https:']"])
+        #expect(list.skippedRules == 0)
+        #expect(list.domains == ["ads.example", "last.example"])
+        #expect(CachedBlocklist(text: text + "\n# fetched: invalid") == nil)
+    }
+
     @Test(.bug("https://github.com/crabrowser/cra/issues/507")) func cacheFileNameIsStablePerAddress() {
         let a = CustomBlocklist.cacheFileName(for: "https://big.oisd.nl")
         #expect(a == CustomBlocklist.cacheFileName(for: "https://big.oisd.nl"))

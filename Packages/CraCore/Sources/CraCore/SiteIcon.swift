@@ -38,6 +38,15 @@ public enum SiteIcon {
         return !isLocal(host: host) || isLocal(host: origin.host ?? "")
     }
 
+    /// An error body can be dropped at its headers only when URLSession must not cache it.
+    /// Quoted directive values can contain commas, so leave those responses to URLSession.
+    public static func forbidsStorage(cacheControl: String?) -> Bool {
+        guard let cacheControl, !cacheControl.utf8.contains(UInt8(ascii: "\"")) else { return false }
+        return cacheControl.split(separator: ",").contains {
+            $0.trimmingCharacters(in: CharacterSet(charactersIn: " \t")).lowercased() == "no-store"
+        }
+    }
+
     /// The formats favicons come in, by ImageIO type identifier. Only these reach ImageIO's parsers from a
     /// site, not camera RAW, PSD or the dozens of others it reads.
     public static let imageTypes: Set<String> = [

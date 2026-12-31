@@ -9534,6 +9534,7 @@ enum StoreTests {
     @MainActor
     private static var apart: [(name: String, run: @MainActor () -> Void)] {
         [("archiveBatchRelaunch", archiveBatchRelaunch),
+         ("jsonStorePartialWrite", jsonStorePartialWrite),
          ("syncKeepsATabSeenOnTheOtherMac", syncKeepsATabSeenOnTheOtherMac),
          ("syncKeepsATabSeenHereThatTheOtherMacArchivedFirst", syncKeepsATabSeenHereThatTheOtherMacArchivedFirst),
          ("syncEasels", syncEasels)]
@@ -14166,6 +14167,46 @@ enum StoreTests {
         expect(file.saveNow([]), "replace the file after the snapshot")
         restored.saveAll()
         expect(file.load(or: { [] }).first?.visitCount == 4, "quitting repairs a replaced background save")
+
+        let archive = AppPaths.file("archive.json")
+        let imported = ArchivedItem(archivedAt: restored.clock.now, reason: .manual, sourceSpaceID: nil, wasPinned: false,
+                                    item: .tab("https://import.example/", parent: nil))
+        restored.appendArchived(imported)
+        restored.touchAfterImport()
+        restored.flushSavesAsync()
+        waitForPersistenceWrites()
+        let stamp = FileStamp(archive)
+        encodes = 0
+        restored.saveAll()
+        expect(encodes == 3 && stamp != nil && FileStamp(archive) == stamp && savedArchive().urls.count == 2,
+               "quitting reuses the whole archive saved in the background (\(encodes) encodes)")
+
+        try! Data("[]".utf8).write(to: archive, options: .atomic)
+        restored.saveAll()
+        expect(savedArchive().urls.count == 2, "quitting repairs an externally replaced archive")
+        let backup = archive.appendingPathExtension("bak")
+        try! FileManager.default.removeItem(at: backup)
+        try! FileManager.default.createDirectory(at: backup, withIntermediateDirectories: false)
+        restored.removeFromArchive(imported.id)
+        restored.flushSaves()
+        expect(savedArchive().urls.count == 2, "a failed archive save leaves the old file intact")
+        try! FileManager.default.removeItem(at: backup)
+        restored.saveAll()
+        expect(savedArchive().urls == [url], "quitting retries the failed whole archive save")
+
+        try! FileManager.default.removeItem(at: archive)
+        let first = "https://fallback.example/one", second = "https://fallback.example/two"
+        restored.archiveLittleWindowPage(url: first, title: "", profile: nil)
+        restored.flushSaves()
+        encodes = 0
+        restored.saveAll()
+        expect(encodes == 3 && savedArchive().urls == [first, url], "a missing base forced a whole save, reusable at quit")
+        restored.archiveLittleWindowPage(url: second, title: "", profile: nil)
+        restored.flushSaves()
+        expect(savedArchive().urls == [second, first, url], "the next small save starts counting from the new base")
+        restored.saveAll()
+        expect(savedArchive().names == ["archive.json"] && savedArchive().urls == [second, first, url],
+               "quitting still folds in a genuine incremental save")
     }
 
     private static func compactURLsRoundTripWithLegacyBackups() {
@@ -14241,6 +14282,30 @@ enum StoreTests {
         store.flushSaves()
         waitForPersistenceWrites()
         expect(savedFiles.isEmpty, "incognito tab updates and switches skip disk writes (\(savedFiles))")
+    }
+
+    /// Run in its own process: cap a single file so a real write fails partway through.
+    private static func jsonStorePartialWrite() {
+        let file = AppPaths.file("partial.json")
+        let backup = file.appendingPathExtension("bak")
+        let old = Data("[1]".utf8), previous = Data("[0]".utf8)
+        try! old.write(to: file)
+        try! previous.write(to: backup)
+
+        var original = rlimit()
+        expect(getrlimit(RLIMIT_FSIZE, &original) == 0, "read this process's file size limit")
+        var limit = original
+        limit.rlim_cur = 4096
+        let handler = signal(SIGXFSZ, SIG_IGN)
+        expect(setrlimit(RLIMIT_FSIZE, &limit) == 0, "limit writes in this test process")
+        let result: Void? = try? JSONStore<[Int]>.replace(file, with: Data(repeating: 65, count: 65536))
+        expect(setrlimit(RLIMIT_FSIZE, &original) == 0, "restore this process's file size limit")
+        signal(SIGXFSZ, handler)
+
+        expect(result == nil, "the oversized write failed")
+        expect(try! Data(contentsOf: file) == old && Data(contentsOf: backup) == previous, "the original and backup survived")
+        let names = try! FileManager.default.contentsOfDirectory(atPath: AppPaths.supportDir.path)
+        expect(Set(names) == [file.lastPathComponent, backup.lastPathComponent], "a failed write leaves no partial file (\(names))")
     }
 
     private static func jsonStoreReplaceStoppedAfterBackupKeepsOldFile() {

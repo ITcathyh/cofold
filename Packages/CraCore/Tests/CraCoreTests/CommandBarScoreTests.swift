@@ -70,6 +70,26 @@ struct CommandBarScoreTests {
         }
     }
 
+    @Test func mixedQueriesKeepCharacterGapsAndAddressMatches() {
+        let rows = [
+            key("swift 开发文档", "site.example/guide…", "site.example"),
+            key("开a发b文", "site.example/开发", "site.example"),
+            key("开a发b文", "site.example/guide", "site.example"),
+            key("开发; guide", "www.文档.example", "www.文档.example"),
+            key("开发 q\u{303}", "site.example/guide", "site.example"),
+        ]
+        for text in ["开", "开发", "开发文", "开b文", "swift 开", "swift 文档", "开发 xyz", "开发\u{37e} guide",
+                     "开发 q", "开发 q\u{303}", "文档", "guide…"] {
+            let query = CommandBarScore.Query(text)
+            for row in rows {
+                let score = CommandBarScore.stringScore(text, row)
+                #expect(CommandBarScore.score(query, row) == score)
+                let expected = query.tokens.count > 1 && score < 30 ? 0 : score
+                #expect(CommandBarScore.score(query, row, requireAllWords: true) == expected, "\(text) in \(row.title) | \(row.url)")
+            }
+        }
+    }
+
     @Test func historyAndArchiveCanDropOnlyPartialWordMatches() {
         let scorePage: (CommandBarScore.Query, CommandBarScore.Key) -> Double = CommandBarScore.score
         let rows = [

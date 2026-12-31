@@ -65,11 +65,22 @@ enum MCPConnection {
         }
     }
 
+    /// The bridge and CLI use blocking descriptors. Keep writing until the newline itself is sent.
+    static func writeLine(_ line: Data, to fd: Int32) -> Bool {
+        var offset = 0
+        while offset <= line.count {
+            let n = MCPClientChannel.writeLine(line, to: fd, from: offset)
+            guard n > 0 else { return false }
+            offset += n
+        }
+        return true
+    }
+
     /// A bounded newline reader retains any following messages from the same read (MCPLines).
     final class Reader {
         private var lines = MCPLines()
         private var ready: ArraySlice<MCPLines.Piece> = []
-        private var buffer = [UInt8](repeating: 0, count: 4096)
+        private var buffer = [UInt8](repeating: 0, count: 16_384)
         /// POSIX errno from the last failed `read`, or 0 on data / clean EOF.
         private(set) var lastError: Int32 = 0
 
@@ -120,7 +131,7 @@ enum MCPConnection {
             var wait = timeval(tv_sec: 5, tv_usec: 0)
             setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &wait, socklen_t(MemoryLayout<timeval>.size))
             let first = Reader().next(client) ?? Data()
-            _ = write(MCPProtocol.fullReply(to: first) + Data([10]), to: client)
+            _ = writeLine(MCPProtocol.fullReply(to: first), to: client)
             shutdown(client, SHUT_RDWR)
             close(client)
         }
@@ -273,7 +284,7 @@ enum MCPConnection {
             var wait = timeval(tv_sec: Int(totalMicros / 1_000_000), tv_usec: Int32(totalMicros % 1_000_000))
             setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &wait, socklen_t(MemoryLayout<timeval>.size))
             for line in MCPCommandLine.requests(for: command, session: invocation.session, keep: invocation.keep) {
-                guard write(line + Data([10]), to: fd) else { throw POSIXError(.EPIPE) }
+                guard writeLine(line, to: fd) else { throw POSIXError(.EPIPE) }
             }
             sent = true
             let reader = Reader()
@@ -670,7 +681,7 @@ enum MCPConnection {
                 return true
             }
             guard open else { return .closedUnhandled }
-            if write(line + Data([10]), to: fd) { return .sent }
+            if writeLine(line, to: fd) { return .sent }
             // Its receiving side ends too, which answers whatever else was sent.
             shutdown(fd, SHUT_RDWR)
             return lock.withLock { MCPOnDemand.requestID(line) != nil && !unanswered.takeBack(line) ? .closedHandled : .closedUnhandled }
@@ -721,7 +732,7 @@ enum MCPConnection {
         // before Cra is reached).
         let output = NSLock()
         @discardableResult func toAgent(_ line: Data) -> Bool {
-            output.withLock { write(line + Data([10]), to: STDOUT_FILENO) }
+            output.withLock { writeLine(line, to: STDOUT_FILENO) }
         }
         func toLog(_ message: String) { _ = write(Data((message + "\n").utf8), to: STDERR_FILENO) }
         /// Cra's answers to the agent, until Cra closes; `replayAnswers` are left out (MCPOnDemand), and `call` is the
@@ -837,7 +848,7 @@ enum MCPConnection {
                         forward(opened, replayAnswers: replayAnswers, call: line, again: closedAt != nil)
                         link = opened
                         // A Cra that closes again before it has them all: the call is answered when it does, or here.
-                        let replayed = replay.allSatisfy { write($0 + Data([10]), to: fd) }
+                        let replayed = replay.allSatisfy { writeLine($0, to: fd) }
                         let outcome: Link.SendResult = replayed ? opened.send(line) : .closedUnhandled
                         if outcome != .sent {
                             if !replayed { shutdown(fd, SHUT_RDWR) }

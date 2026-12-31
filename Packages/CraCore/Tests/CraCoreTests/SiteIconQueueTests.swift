@@ -42,6 +42,34 @@ struct SiteIconQueueTests {
         #expect(q.next()?.host == "second.com")
     }
 
+    @Test func redrawsKeepPriorityOrderAndOnlyRunningSitesReleaseSlots() {
+        var q = SiteIconQueue(cap: 1)
+        let first = tab("https://first.com/")
+        let row = tab("https://second.com/", visible: false)
+        let promoted = tab("https://second.com/another")
+        let last = tab("https://last.com/", visible: false)
+        q.want(row)
+        q.want(last)
+        q.want(first)
+        for _ in 0..<3 {
+            let requested = [q.want(promoted), q.want(row), q.want(first)]
+            #expect(requested == [true, true, true])
+        }
+        #expect(q.next()?.host == "first.com")
+        q.finished("second.com")
+        #expect(q.next() == nil)
+        q.finished("first.com")
+        let again = q.want(first)
+        #expect(!again)
+        #expect(q.next()?.host == "second.com")
+        q.finished("first.com")
+        #expect(q.next() == nil)
+        q.finished("second.com")
+        #expect(q.next()?.host == "last.com")
+        q.finished("last.com")
+        #expect(q.next() == nil)
+    }
+
     @Test func aSiteIsAskedOncePerSession() {
         var q = SiteIconQueue()
         q.want(tab("https://GitHub.com/a"))

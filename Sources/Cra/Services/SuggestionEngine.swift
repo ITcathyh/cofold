@@ -25,16 +25,19 @@ struct Suggestion: Identifiable, Equatable {
     let symbol: String?
     let trailing: String?
     var score: Double
+    /// A hint for inline completion until the visible rows are finished. Another window
+    /// may have rebuilt the index since the local result was cached.
+    var tabIndex: Int? = nil
     var spaceID: UUID? = nil
     /// Matched only as scattered letters ("pota" in "grænselandsPOrTAl"): listed after the
     /// search engine's suggestions, which Arc shows instead of such matches.
     var loose = false
     /// A search engine's suggestion that is an address (a `.history` row the user may never have visited).
     var fromSearchEngine = false
-    /// A space's row: the space's name, drawn in a pill after "Focus on" with its icon, as Arc does.
-    var pillName: String? = nil
     /// A command whose name the typed text starts (CraCore CommandBarRanking.namedCommand lifts it over the pages, #1775).
     var startsName = false
+    /// A space's row: the space's name, drawn in a pill after "Focus on" with its icon, as Arc does.
+    var pillName: String? = nil
     /// A site the user may never have been to, whose icon is not asked for (SiteIconQueue): anything but
     /// one of the user's tabs, archived tabs or visited pages.
     var isPresetSite: Bool {
@@ -147,8 +150,7 @@ final class SuggestionEngine {
             // One clock reading for the keystroke, not two per matching row (#617).
             now = Date()
             localScoreCount += 1
-            var local: [Suggestion] = []
-            local.append(contentsOf: tabSuggestions(q, query: scoreQuery, index: index, excluding: currentTabID, learned: learned))
+            var local = tabSuggestions(q, query: scoreQuery, index: index, excluding: currentTabID, learned: learned)
             // Incognito: the window's own tabs, search and commands; nothing from the normal profile.
             if !isIncognito {
                 let canNarrow = narrowCache.map {
@@ -188,8 +190,8 @@ final class SuggestionEngine {
 
         // Arc's order: the row that supplies the inline completion comes first,
         // then what you typed, then everything else.
-        var completion = incognito ? inlineCompletion(q, candidates: items)
-            : typedCompletion(q, index: index, items: &items) ?? inlineCompletion(q, candidates: items)
+        var completion = incognito ? inlineCompletion(q, index: index, candidates: items)
+            : typedCompletion(q, index: index, items: &items) ?? inlineCompletion(q, index: index, candidates: items)
         let endsInSpace = rawQuery.hasSuffix(" ")
         // Arc 1.171 lists a command the text names above it too: "sett" → Settings,
         // "clear" → Clear Cache and Refresh, "clear cook" → Clear Cookies and Refresh.
@@ -355,16 +357,17 @@ final class SuggestionEngine {
                 return true
             }
         }
-        let byID = Dictionary(tabs.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let scoreQuery = CommandBarScore.Query(q)
-        let ranked = TabSearchScope.rank(tabs.map { tab in
+        let ranked = TabSearchScope.rank(tabs.indices.map { i in
+            let tab = tabs[i]
             let score = exactURL != nil ? 100 : q.isEmpty ? 0 : Self.score(scoreQuery, Self.searchable(title: tab.displayTitle, url: tab.tab?.url ?? ""))
-            return TabSearchScope.Candidate(id: tab.id, score: score, lastActive: tab.tab?.timeLastActiveAt)
+            return TabSearchScope.Candidate(id: i, score: score, lastActive: tab.tab?.timeLastActiveAt)
         }, typed: !q.isEmpty)
         // As many as the unscoped bar holds: five in view, the rest a scroll away (#2588).
-        result.items = ranked.prefix(exactURL == nil ? CommandBarRowWindow.rows(store.settings) : ranked.count).compactMap { byID[$0] }.map { tab in
-            Suggestion(id: "tab:\(tab.id)", kind: .switchToTab(tab.id), title: tab.displayTitle, subtitle: Self.humanURL(tab.tab?.url ?? ""),
-                       url: tab.tab?.url, faviconKey: tab.tab?.faviconKey, symbol: nil, trailing: L10n.tr("Switch to Tab"), score: 0, spaceID: origins[tab.id])
+        result.items = ranked.prefix(exactURL == nil ? CommandBarRowWindow.rows(store.settings) : ranked.count).map { i in
+            let tab = tabs[i]
+            return Suggestion(id: "tab:\(tab.id)", kind: .switchToTab(tab.id), title: tab.displayTitle, subtitle: Self.humanURL(tab.tab?.url ?? ""),
+                              url: tab.tab?.url, faviconKey: tab.tab?.faviconKey, symbol: nil, trailing: L10n.tr("Switch to Tab"), score: 0, spaceID: origins[tab.id])
         }
         return result
     }
@@ -398,7 +401,7 @@ final class SuggestionEngine {
         let itemChanges: Int
         let currentSpaceOnly: Bool
         let spaceScope: UUID?
-        let incognitoWindowID: UUID?
+        let standaloneWindowID: UUID?
     }
 
     private struct ArchiveStamp: Equatable {
@@ -416,7 +419,7 @@ final class SuggestionEngine {
     }
 
     // The index can outlive the bar. Keep the fields used for ranking and display, not entire sidebar trees.
-    private typealias TabRow = (id: UUID, title: String?, displayTitle: String, url: String, faviconKey: String?, lastActive: Date?)
+    private typealias TabRow = (id: UUID, displayTitle: String, url: String, faviconKey: String?, lastActive: Date?, customTitle: Bool)
     private typealias ArchiveRow = (id: UUID, displayTitle: String, url: String, faviconKey: String?, archivedAt: Date)
 
     private struct TabSlice {
@@ -565,7 +568,7 @@ final class SuggestionEngine {
         let win = store.window()
         let tab = TabStamp(profile: profile, revision: store.revision, itemChanges: store.items.changeCount,
                            currentSpaceOnly: currentOnly, spaceScope: currentOnly ? store.focusedSpaceID : nil,
-                           incognitoWindowID: win.isIncognito ? win.id : nil)
+                           standaloneWindowID: store.isStandalone(window: win.id) ? win.id : nil)
         var spaceProfiles: [UUID: UUID?] = [:]
         spaceProfiles.reserveCapacity(store.spaces.count)
         for (id, space) in store.spaces { spaceProfiles[id] = space.profileID }
@@ -590,7 +593,7 @@ final class SuggestionEngine {
         if tabSlice?.stamp != stamps.tab {
             let tabs = commandBarTabs().compactMap { item -> TabRow? in
                 guard let tab = item.tab else { return nil }
-                return (item.id, item.title, item.displayTitle, tab.url, tab.faviconKey, tab.timeLastActiveAt)
+                return (item.id, item.displayTitle, tab.url, tab.faviconKey, tab.timeLastActiveAt, item.title?.isEmpty == false)
             }
             work.tab = (stamps.tab, tabs, tabs.map { ($0.displayTitle, $0.url) })
         }
@@ -1033,20 +1036,23 @@ final class SuggestionEngine {
                                 excluding current: UUID?, learned: String?) -> [Suggestion] {
         var out: [Suggestion] = []
         let rows = index.tabs.rows
+        let switches = store.ranking.recentlySwitchedToTabs
+        let trailing = L10n.tr("Switch to Tab")
         for i in rows.indices {
             let tab = rows[i].0
             guard tab.id != current else { continue }
             var score = Self.score(query, rows[i].1)
-            let customPrefix = tab.title?.lowercased().hasPrefix(q) ?? false
+            // A nonempty custom title is the display title, already lowercased in the key.
+            let customPrefix = tab.customTitle && rows[i].1.title.hasPrefix(q)
             let loose = score < Self.looseBelow && !customPrefix
             if customPrefix { score += 40 }
             if score < 30 { continue }
             score += recencyBoost(tab.lastActive)
-            score += Double(CommandBarRanking.recentSwitches(store.ranking.recentlySwitchedToTabs[tab.id], now: now)) * 3
+            score += Double(CommandBarRanking.recentSwitches(switches[tab.id], now: now)) * 3
             if tab.url == learned { score += 150 }
             // Its space, pin and subtitle come in `finished`, for the rows shown (#617).
             out.append(Suggestion(id: "tab:\(tab.id)", kind: .switchToTab(tab.id), title: tab.displayTitle, subtitle: "",
-                                  url: tab.url, faviconKey: tab.faviconKey, symbol: nil, trailing: L10n.tr("Switch to Tab"), score: score, loose: loose))
+                                  url: tab.url, faviconKey: tab.faviconKey, symbol: nil, trailing: trailing, score: score, tabIndex: i, loose: loose))
         }
         return out
     }
@@ -1420,6 +1426,7 @@ final class SuggestionEngine {
         var s = s
         switch s.kind {
         case .switchToTab(let id) where s.id.hasPrefix("tab:"):
+            s.tabIndex = nil
             let sid = store.spaceID(ofItem: id)
             let spaceName = sid.flatMap { store.space($0)?.title } ?? ""
             s.spaceID = sid
@@ -1447,11 +1454,16 @@ final class SuggestionEngine {
             let keys = CommandBarDedupe.keys(id: s.id, url: isCommand ? nil : s.url, title: s.title)
             return CommandBarDedupe.Row(keys: keys, score: s.score, isOpenTab: s.tabID != nil)
         }
-        return CommandBarDedupe.kept(rows).map { kept in
-            var s = items[kept.index]
-            s.score = kept.score
-            return s
+        let kept = CommandBarDedupe.kept(rows)
+        var ranked: [Suggestion] = []
+        // The typed row is inserted next. Leave room for it without copying every match.
+        ranked.reserveCapacity(kept.count + 1)
+        for row in kept {
+            var s = items[row.index]
+            s.score = row.score
+            ranked.append(s)
         }
+        return ranked
     }
 
     /// Arc's (Chromium's) completion of a site's name (#667): to the address typed most on that site, its
@@ -1477,7 +1489,7 @@ final class SuggestionEngine {
         return (lead.completion, row.id)
     }
 
-    private func inlineCompletion(_ q: String, candidates: [Suggestion]) -> (text: String, candidateID: String)? {
+    private func inlineCompletion(_ q: String, index: SearchIndex, candidates: [Suggestion]) -> (text: String, candidateID: String)? {
         guard !q.isEmpty, !q.contains(" "), !q.contains("/") || !Self.looksLikeURL(q) else { return nil }
         let firstCharacter = q.count == 1
         func completion(_ c: Suggestion) -> String? {
@@ -1485,7 +1497,14 @@ final class SuggestionEngine {
             // may not have been to, and only one strong enough to complete from two letters as well, so typing on
             // doesn't drop it (#1244).
             guard firstCharacter ? c.score >= 90 && !c.isPresetSite : c.score >= 90 || c.kind == .topDomain,
-                  let url = c.url, let host = URL(string: url)?.host?.lowercased() else { return nil }
+                  let url = c.url else { return nil }
+            let host: String
+            if let i = c.tabIndex, index.tabs.rows.indices.contains(i), index.tabs.rows[i].0.url.utf8.elementsEqual(url.utf8) {
+                host = index.tabs.rows[i].1.host
+            } else {
+                guard let parsed = URL(string: url)?.host else { return nil }
+                host = parsed.lowercased()
+            }
             let bare = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
             if bare.hasPrefix(q) && bare != q { return bare }
             if !firstCharacter && host.hasPrefix(q) && host != q { return host }

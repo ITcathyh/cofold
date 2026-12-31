@@ -150,7 +150,7 @@ final class MCPClientChannel {
 
     /// Send the line and its newline in one write without copying the reply. A short write
     /// can leave just the newline, in which case the first vector has length zero.
-    private func writeLine(_ line: Data) -> Int {
+    nonisolated static func writeLine(_ line: Data, to fd: Int32, from writeOffset: Int) -> Int {
         var newline: UInt8 = 10
         return line.withUnsafeBytes { bytes in
             withUnsafeMutablePointer(to: &newline) { end in
@@ -171,7 +171,7 @@ final class MCPClientChannel {
     private func flushWrites() {
         while !writeQueue.isEmpty {
             let chunk = writeQueue[writeHead]
-            let written = writeLine(chunk)
+            let written = Self.writeLine(chunk, to: fd, from: writeOffset)
             if written > 0 {
                 writeOffset += written
                 if writeOffset == chunk.count + 1 {

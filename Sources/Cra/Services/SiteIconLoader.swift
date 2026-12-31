@@ -38,9 +38,8 @@ final class SiteIconLoader {
     func want(_ row: SiteIconQueue.Row, into cache: FaviconCache, done: (() -> Void)? = nil) {
         self.cache = cache
         // Already stored for what it would fetch: a tab whose own icon file is gone, on a host whose icon is here.
-        if let key = SiteIconQueue.key(for: row), cache.storedImage(key) != nil { return }
-        guard queue.want(row) else { return }
-        if let done, let key = SiteIconQueue.key(for: row) { waiting[key, default: []].append(done) }
+        guard let key = queue.want(row, isStored: { cache.storedImage($0) != nil }) else { return }
+        if let done { waiting[key, default: []].append(done) }
         guard !pumpQueued else { return }
         pumpQueued = true
         DispatchQueue.main.async { MainActor.assumeIsolated { self.pump() } }
@@ -178,7 +177,7 @@ final class SiteIconLoader {
             guard icon, let http = response as? HTTPURLResponse else { completionHandler(.allow); return }
             // Leave cacheable errors to URLSession. The same icon URL can appear more than once.
             let uncachedError = !(200..<300).contains(http.statusCode)
-                && http.value(forHTTPHeaderField: "Cache-Control")?.lowercased() == "no-store"
+                && SiteIcon.forbidsStorage(cacheControl: http.value(forHTTPHeaderField: "Cache-Control"))
             let oversized = http.expectedContentLength > Int64(limit)
                 && http.value(forHTTPHeaderField: "Content-Encoding") == nil
                 && http.value(forHTTPHeaderField: "Transfer-Encoding") == nil

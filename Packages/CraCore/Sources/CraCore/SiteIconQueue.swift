@@ -33,10 +33,11 @@ public struct SiteIconQueue {
     }
 
     public let cap: Int
-    private var asked: Set<String> = []
+    private enum State { case margin, visible, inFlight, finished }
+    private var asked: [String: State] = [:]
     private var visible: [Fetch] = []
     private var margin: [Fetch] = []
-    private var inFlight: Set<String> = []
+    private var inFlight = 0
 
     public init(cap: Int = 3) { self.cap = cap }
 
@@ -44,30 +45,42 @@ public struct SiteIconQueue {
     /// that site, so a custom icon or another site's never asks. A visible row goes before the rest. True while that site's fetch is still to come or running.
     @discardableResult
     public mutating func want(_ row: Row) -> Bool {
-        // Rows ask on every redraw: a site asked before costs one address parse.
-        guard !row.preset, !row.incognito, let host = Self.key(for: row) else { return false }
-        let isVisible = row.visible
-        guard !asked.contains(host) else {
-            if isVisible, let i = margin.firstIndex(where: { $0.host == host }) { visible.append(margin.remove(at: i)) }
-            return inFlight.contains(host) || visible.contains { $0.host == host } || margin.contains { $0.host == host }
+        want(row, isStored: { _ in false }) != nil
+    }
+
+    /// Check the cache and register a completion under the same key without parsing the row again.
+    public mutating func want(_ row: Row, isStored: (String) -> Bool) -> String? {
+        guard let key = Self.key(for: row), !isStored(key), !row.preset, !row.incognito else { return nil }
+        if let state = asked[key] {
+            // Rows ask on every redraw. Only the first move into view needs to find a queued fetch.
+            if state == .margin, row.visible, let i = margin.firstIndex(where: { $0.host == key }) {
+                visible.append(margin.remove(at: i))
+                asked[key] = .visible
+            }
+            return state == .finished ? nil : key
         }
-        guard let fetch = Self.fetch(for: row.url, host: host) else { return false }
-        asked.insert(host)
-        if isVisible { visible.append(fetch) } else { margin.append(fetch) }
-        return true
+        guard let fetch = Self.fetch(for: row.url, host: key) else { return nil }
+        asked[key] = row.visible ? .visible : .margin
+        if row.visible { visible.append(fetch) } else { margin.append(fetch) }
+        return key
     }
 
     /// The next site to fetch while fewer than `cap` run; it runs until `finished`.
     public mutating func next() -> Fetch? {
-        guard inFlight.count < cap else { return nil }
+        guard inFlight < cap else { return nil }
         let fetch: Fetch
         if !visible.isEmpty { fetch = visible.removeFirst() } else if !margin.isEmpty { fetch = margin.removeFirst() } else { return nil }
-        inFlight.insert(fetch.host)
+        asked[fetch.host] = .inFlight
+        inFlight += 1
         return fetch
     }
 
     /// A fetch ended, stored or not: its site is not asked again this launch.
-    public mutating func finished(_ host: String) { inFlight.remove(host) }
+    public mutating func finished(_ host: String) {
+        guard asked[host] == .inFlight else { return }
+        asked[host] = .finished
+        inFlight -= 1
+    }
 
     /// The key the row's icon is fetched for: what its key falls back to short of a tab's own (the host,
     /// or the section the row reads, #909), when that is a key of the row's host; nil otherwise.
@@ -86,7 +99,7 @@ public struct SiteIconQueue {
         parts.password = nil
         // A section's page: "https://docs.google.com/spreadsheets" for "docs.google.com/spreadsheets", from the
         // address's own first segment, which the key may have shortened or had "#" and "/" replaced in.
-        let segment = URLComponents(string: url)?.percentEncodedPath.split(separator: "/").first.map(String.init) ?? ""
+        let segment = parts.percentEncodedPath.split(separator: "/").first.map(String.init) ?? ""
         parts.percentEncodedPath = key.contains("/") && !segment.isEmpty ? "/" + segment : "/"
         parts.query = nil
         parts.fragment = nil

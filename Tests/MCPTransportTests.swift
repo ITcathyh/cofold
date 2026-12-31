@@ -113,6 +113,7 @@ enum MCPTransportTests {
         precondition(MCPConnection.formattedTimeout(0.5) == "0.5")
         precondition(MCPConnection.formattedTimeout(0.25) == "0.25")
         print("MCP transport: fragmentation, batching, Unicode, limits and EOF passed")
+        lineWriteChecks()
         try fullServerSaysWhy()
         try fullServerWaitsForTheFirstMessage()
         bridgeWithoutStderr()
@@ -140,6 +141,23 @@ enum MCPTransportTests {
             channelFullCloseWhilePausedTests()
             try bridgeKeepsMovingWhilePausedTests()
         }
+    }
+
+    static func lineWriteChecks() {
+        let pipe = Pipe()
+        let out = pipe.fileHandleForWriting.fileDescriptor
+        let payload = Data(repeating: 120, count: MCPConnection.limit)
+        DispatchQueue.global().async {
+            precondition(MCPConnection.writeLine(Data(), to: out))
+            precondition(MCPConnection.writeLine(payload, to: out))
+            // Resume a short write part-way through the data, then one missing only its newline.
+            precondition(MCPClientChannel.writeLine(Data("abc".utf8), to: out, from: 1) == 3)
+            precondition(MCPClientChannel.writeLine(payload, to: out, from: payload.count) == 1)
+            pipe.fileHandleForWriting.closeFile()
+        }
+        let bytes = pipe.fileHandleForReading.readDataToEndOfFile()
+        precondition(bytes == Data([10]) + payload + Data("\nbc\n\n".utf8))
+        precondition(!MCPConnection.writeLine(payload, to: -1))
     }
 
     /// Bounded fd stdin reader: empty, fragmented short reads, exact limit, limit+1 cap, invalid UTF-8, and read errors.

@@ -156,6 +156,7 @@ public enum CommandBarScore {
         let allWordCharacters: Bool
         let byteMask: UInt32
         let requiresUnicode: Bool
+        let canFuzzyMatch: Bool
         /// NFC, as a key's bytes are.
         let bytes: [UInt8]
         /// The words `stringScore` splits it into, with their NFC bytes and whether those are printable ASCII.
@@ -175,10 +176,11 @@ public enum CommandBarScore {
             let bytes = { (s: String) in Array((ascii ? s : s.precomposedStringWithCanonicalMapping).utf8) }
             let qb = bytes(text)
             self.bytes = qb
-            byteMask = ascii ? qb.reduce(0) { $1 == 0x20 ? $0 : $0 | (1 &<< $1) } : 0
+            byteMask = qb.reduce(0) { $1 == 0x20 || $1 >= 0x80 ? $0 : $0 | (1 &<< $1) }
             // A simple key can still have a trailing ellipsis on its URL. Check normalized bytes:
             // a Greek question mark, for example, normalizes to an ASCII semicolon.
             requiresUnicode = !ascii && !qb.allSatisfy(Key.printable) && !text.contains("…")
+            canFuzzyMatch = ascii ? qb.count >= 3 : text.count >= 3
             self.allWordCharacters = ascii ? qb.allSatisfy(CommandBarScore.isWordByte) : text.allSatisfy { $0.isLetter || $0.isNumber }
             tokens = text.split(separator: " ").map { (String($0), bytes(String($0)), $0.utf8.allSatisfy(Key.printable)) }
         }
@@ -214,12 +216,13 @@ public enum CommandBarScore {
     /// They can stop at the first missing word. Single-word fuzzy scores still seed prefix narrowing.
     public static func score(_ query: Query, _ key: Key, requireAllWords: Bool) -> Double {
         guard query.matches else { return 0 }
-        if query.ascii {
-            // Even a scattered match needs each byte. Tabs may match just one of several words.
-            if requireAllWords || query.tokens.count <= 1, key.byteMask & query.byteMask != query.byteMask { return 0 }
-            return asciiQueryScore(query, key, requireAllWords: requireAllWords)
+        // Even a scattered match needs each non-space ASCII byte in the normalized query.
+        // Tabs may match just one of several words.
+        if requireAllWords || query.tokens.count <= 1 {
+            if key.byteMask & query.byteMask != query.byteMask { return 0 }
+            if query.requiresUnicode && key.titleAscii && key.nonAscii == nil { return 0 }
         }
-        if key.titleAscii && key.nonAscii == nil && query.requiresUnicode && (requireAllWords || query.tokens.count <= 1) { return 0 }
+        if query.ascii { return asciiQueryScore(query, key, requireAllWords: requireAllWords) }
         return unicodeScore(query, key, requireAllWords: requireAllWords)
     }
 
@@ -294,13 +297,14 @@ public enum CommandBarScore {
         return withUTF8(text) { tBuf in q.withUnsafeBufferPointer { fuzzy($0, in: tBuf) } }
     }
 
-    private static func titleScoreBytes(_ qb: [UInt8], allWordCharacters: Bool, title: String) -> Double {
+    private static func titleScoreBytes(_ query: Query, title: String) -> Double {
+        let qb = query.bytes
         if qb.isEmpty { return 100 }
         return withUTF8(title) { tBuf in
             qb.withUnsafeBufferPointer { qBuf in
                 if let first = findBytes(tBuf, from: 0, qBuf) {
                     if first == 0 { return 100 }
-                    if allWordCharacters {
+                    if query.allWordCharacters {
                         var idx = first
                         while true {
                             // A high byte here ends a Han letter, so this is still mid-word.
@@ -311,7 +315,10 @@ public enum CommandBarScore {
                     }
                     return 65
                 }
-                if let f = fuzzy(qBuf, in: tBuf) { return 25 + 25 * f }
+                guard query.canFuzzyMatch, let f = fuzzy(qBuf, in: tBuf) else { return 0 }
+                // For a non-ASCII query, verify whole Characters and count gaps between them.
+                if query.ascii { return 25 + 25 * f }
+                if let f = fuzzy(query.text, in: title) { return 25 + 25 * f }
                 return 0
             }
         }
@@ -368,7 +375,7 @@ public enum CommandBarScore {
         }
 
         if key.simpleTitle {
-            score = titleScoreBytes(qb, allWordCharacters: query.allWordCharacters, title: key.title)
+            score = titleScoreBytes(query, title: key.title)
         } else {
             let q = query.text
             let nfcTitle = key.nfcTitle
@@ -423,10 +430,10 @@ public enum CommandBarScore {
     /// joined emoji can share bytes with text String doesn't match.
     static func unicodeScore(_ query: Query, _ key: Key, requireAllWords: Bool) -> Double {
         let q = query.text, qb = query.bytes, t = key.title, u = key.url, host = key.host
-        let nfcTitle = key.nfcTitle, nfcUrl = key.nfcUrl, nfcHost = key.nfcHost
         var score = 0.0
         if query.tokens.count > 1 {
-            if hasPrefixUTF8(nfcTitle, qb), t.hasPrefix(q) { return 95 }
+            let nfcTitle = key.nfcTitle, nfcUrl = key.nfcUrl
+            if hasPrefixUTF8(nfcTitle, qb), key.simpleTitle || t.hasPrefix(q) { return 95 }
             var hits = 0
             lazy var joined = t + " " + u
             for token in query.tokens {
@@ -446,17 +453,22 @@ public enum CommandBarScore {
             if hits == query.tokens.count { score = 75 } else if hits > 0 { score = 30 * Double(hits) / Double(query.tokens.count) }
             return score
         }
-        let inTitle = containsUTF8(nfcTitle, qb)
-        if inTitle && key.simpleTitle {
-            score = titleScoreBytes(qb, allWordCharacters: query.allWordCharacters, title: t)
+        if key.simpleTitle {
+            score = titleScoreBytes(query, title: t)
             if score == 100 { return score }
-        } else if inTitle, t.hasPrefix(q) { return 100 }
-        else if inTitle, key.words.contains(where: { $0.hasPrefix(q) }) { score = 85 }
-        else if inTitle, t.contains(q) { score = 65 }
-        else if fuzzyUTF8(qb, in: nfcTitle) != nil, let f = fuzzy(q, in: t) { score = 25 + 25 * f }
-        if (containsBareHostUTF8(key, qb) && key.bareHost.hasPrefix(q)) || (containsUTF8(nfcHost, qb) && host.hasPrefix(q)) { score = max(score, 95) }
+        } else {
+            let nfcTitle = key.nfcTitle
+            let inTitle = containsUTF8(nfcTitle, qb)
+            if inTitle, t.hasPrefix(q) { return 100 }
+            else if inTitle, key.words.contains(where: { $0.hasPrefix(q) }) { score = 85 }
+            else if inTitle, t.contains(q) { score = 65 }
+            else if query.canFuzzyMatch, fuzzyUTF8(qb, in: nfcTitle) != nil, let f = fuzzy(q, in: t) { score = 25 + 25 * f }
+        }
+        // Neither ASCII field can match a query that still needs Unicode after normalization.
+        if query.requiresUnicode && key.hostAscii && key.urlAscii { return score }
+        if (containsBareHostUTF8(key, qb) && key.bareHost.hasPrefix(q)) || (containsUTF8(key.nfcHost, qb) && host.hasPrefix(q)) { score = max(score, 95) }
         else if containsBareHostUTF8(key, qb), key.bareHost.contains(q) { score = max(score, 70) }
-        else if score < 55, containsUTF8(nfcUrl, qb), u.contains(q) { score = 55 }
+        else if score < 55, containsUTF8(key.nfcUrl, qb), u.contains(q) { score = 55 }
         return score
     }
 

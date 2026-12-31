@@ -38,6 +38,17 @@ struct SiteIconTests {
 /// Where a site's icon may be fetched from: a public site's page or redirect never reaches the Mac
 /// itself or the local network, which only a local site of the user's own may.
 struct SiteIconFetchTests {
+    @Test func onlyAnUnquotedNoStoreDirectiveLetsTheLoaderDropAnErrorBody() {
+        for value in ["no-store", "no-store, no-cache, must-revalidate", "private,\tNO-STORE  , max-age=0"] {
+            #expect(SiteIcon.forbidsStorage(cacheControl: value))
+        }
+        #expect(!SiteIcon.forbidsStorage(cacheControl: nil))
+        for value in ["private", "no-cache", "x-no-store", "extension=no-store", "no-store=1",
+                      #"private="age,no-store,date""#, #"custom="x,no-store,y"#] {
+            #expect(!SiteIcon.forbidsStorage(cacheControl: value))
+        }
+    }
+
     @Test func localHostsAreThoseOfTheMacAndItsNetwork() {
         for host in ["localhost", "LOCALHOST.", "dev.localhost", "router", "printer.local", "127.0.0.1", "127.1", "2130706433", "0x7f000001",
                      "10.0.0.1", "172.16.0.1", "172.31.255.255", "192.168.1.1", "100.64.0.1", "100.127.255.255", "169.254.169.254", "0.0.0.0",
