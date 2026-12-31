@@ -57,6 +57,7 @@ class MainActivity : Activity() {
     private lateinit var topBar: View
     private lateinit var bottomBar: View
     private lateinit var address: EditText
+    private lateinit var securityButton: TextView
     private lateinit var tabButton: TextView
     private lateinit var homeButton: TextView
     private lateinit var menuButton: TextView
@@ -229,6 +230,8 @@ class MainActivity : Activity() {
         forwardButton = iconButton("›", "Forward") { currentWebView?.goForward() }
         bar.addView(backButton, LinearLayout.LayoutParams(dp(36), -1))
         bar.addView(forwardButton, LinearLayout.LayoutParams(dp(36), -1))
+        securityButton = iconButton("⌕", "Page security") { showPageSecurity() }
+        bar.addView(securityButton, LinearLayout.LayoutParams(dp(34), -1))
 
         address = EditText(this).apply {
             setSingleLine(true)
@@ -431,7 +434,7 @@ class MainActivity : Activity() {
                 bottomMargin = dp(68)
             })
             homeSurface.visibility = View.VISIBLE
-            address.setText("")
+            renderAddress(tab.url)
         } else {
             CookieManager.getInstance().setAcceptCookie(!tab.incognito)
             val view = webViews[tab.id] ?: createWebView(tab).also { webViews[tab.id] = it }
@@ -1025,6 +1028,7 @@ class MainActivity : Activity() {
         address.setHintTextColor(muted)
         address.background = rounded(surface, 24f, Color.TRANSPARENT)
         clearAddressButton.setTextColor(ink)
+        securityButton.setTextColor(ink)
         backButton.setTextColor(ink)
         forwardButton.setTextColor(ink)
         tabButton.setTextColor(ink)
@@ -1056,12 +1060,45 @@ class MainActivity : Activity() {
 
     /** Shows the origin when idle and the complete URL while the field is being edited. */
     private fun renderAddress(url: String) {
+        when {
+            url.startsWith("https://", ignoreCase = true) -> {
+                securityButton.text = "✓"
+                securityButton.contentDescription = "Secure connection"
+            }
+            url.startsWith("http://", ignoreCase = true) -> {
+                securityButton.text = "!"
+                securityButton.contentDescription = "Insecure connection"
+            }
+            else -> {
+                securityButton.text = "⌕"
+                securityButton.contentDescription = "Page security"
+            }
+        }
         if (address.hasFocus()) {
             address.setText(url.takeUnless { it.startsWith("about:") }.orEmpty())
         } else {
             address.setText(BrowserSearch.display(url))
         }
         address.setSelection(address.length())
+    }
+
+    private fun showPageSecurity() {
+        val url = currentWebView?.url ?: store.selected?.url.orEmpty()
+        if (url.startsWith("https://", ignoreCase = true)) {
+            AlertDialog.Builder(this)
+                .setTitle("Secure connection")
+                .setMessage("This page is using an encrypted HTTPS connection. Tracker blocking is ${if (preferences.blockingEnabled) "on" else "off"}.")
+                .setPositiveButton("Done", null)
+                .show()
+        } else if (url.startsWith("http://", ignoreCase = true)) {
+            AlertDialog.Builder(this)
+                .setTitle("Connection is not secure")
+                .setMessage("This page is using HTTP. Avoid entering passwords or payment details here.")
+                .setPositiveButton("Done", null)
+                .show()
+        } else {
+            Toast.makeText(this, "Search and home pages do not load a website", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun launchUrl(intent: Intent): String? {
