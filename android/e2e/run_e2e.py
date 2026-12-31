@@ -162,6 +162,21 @@ def main():
 
     type_address(args.url)
     wait_for_page("Cofold Fixture")
+
+    tap_description("Menu")
+    tap_text("Add bookmark")
+    tap_description("Menu")
+    tap_text("Bookmarks")
+    assert_text("Cofold Fixture")
+    run("shell", "input", "keyevent", "KEYCODE_BACK")
+
+    tap_description("Menu")
+    tap_text("Add to reading list")
+    tap_description("Menu")
+    tap_text("Reading list")
+    assert_text("Cofold Fixture")
+    run("shell", "input", "keyevent", "KEYCODE_BACK")
+
     tap_text("Download fixture")
     time.sleep(3)
     download = run("shell", "find", "/sdcard/Download", "-name", "cofold-fixture.txt", check=False).stdout
