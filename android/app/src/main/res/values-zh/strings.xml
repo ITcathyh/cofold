@@ -38,6 +38,7 @@
     <string name="no_matches">没有匹配的页面</string>
     <string name="forward">前进</string>
     <string name="reload">重新加载</string>
+    <string name="stop_loading">停止加载</string>
     <string name="copy_link">复制链接</string>
     <string name="today">日常</string>
     <string name="search">搜索</string>

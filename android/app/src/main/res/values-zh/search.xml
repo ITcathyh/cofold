@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="search_with_engine">用 %1$s 搜索</string>
+    <string name="open_website">打开 %1$s</string>
+    <string name="open_external_link">在其他应用中打开</string>
+    <string name="go_home">回到首页</string>
+</resources>

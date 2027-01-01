@@ -6,5 +6,7 @@
     <string name="overview_other_words">试试标题或网址中的其他词</string>
     <string name="overview_empty">这个空间还没有标签页</string>
     <string name="overview_empty_private">还没有无痕标签</string>
-    <string name="overview_start">点下方的加号开始浏览</string>
+    <string name="overview_start">轻点“%1$s”开始浏览</string>
+    <string name="overview_clear">清空搜索</string>
+    <string name="overview_results">共 %2$s 个标签页，匹配 %1$s 个</string>
 </resources>

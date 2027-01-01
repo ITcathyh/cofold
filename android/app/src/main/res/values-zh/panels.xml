@@ -20,4 +20,9 @@
     <string name="panels_empty_reading">在网页菜单里点「稍后读」，就能把文章保存在这里。</string>
     <string name="panels_empty_history">用普通标签页浏览过的网页会出现在这里。</string>
     <string name="panels_empty_archive">关闭的普通标签页会保留在这里。</string>
+    <string name="panels_clear_search">清除搜索词</string>
+    <string name="panels_clear_all">全部清空</string>
+    <string name="panels_appearance">外观</string>
+    <string name="panels_browsing_privacy">浏览与隐私</string>
+    <string name="panels_data">浏览数据</string>
 </resources>
