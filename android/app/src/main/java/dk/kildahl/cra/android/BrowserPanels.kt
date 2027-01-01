@@ -129,9 +129,7 @@ internal class LibraryFilter(entries: List<LibraryEntry>) {
         val query = input.trim()
         if (query == term) return false
         val candidates = if (query.startsWith(term)) shown else all
-        shown = if (query.isEmpty()) all else candidates.filter {
-            it.title.contains(query, true) || it.url.contains(query, true)
-        }
+        shown = if (query.isEmpty()) all else candidates.matchingEntries(query)
         term = query
         return true
     }

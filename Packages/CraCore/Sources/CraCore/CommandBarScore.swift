@@ -3,8 +3,8 @@ import Foundation
 /// How well typed text matches a tab, an archived tab or a visited page in the command bar (GitHub #617).
 /// The same rules SuggestionEngine had; at 5,000 tabs they ran on Swift strings, grapheme by grapheme,
 /// and scoring alone took about 16 ms a keystroke. An ASCII query against ASCII text (nearly every title
-/// and address) is matched on UTF-8 bytes. Titles mixing printable ASCII and basic Han ideographs can
-/// also use byte matches. Other text still goes through String.
+/// and address) is matched on UTF-8 bytes. Titles mixing printable ASCII, common Latin letters, basic Han
+/// ideographs and punctuation can also use byte matches. Other text still goes through String.
 public enum CommandBarScore {
     /// One row's text, prepared once per bar opening.
     public struct Key: Sendable {
@@ -64,11 +64,11 @@ public enum CommandBarScore {
             let urlMask = Self.asciiMask(url, allowEllipsis: true)
             let hostMask = Self.asciiMask(host)
             titleAscii = titleMask != nil
-            let hanMask = titleAscii ? nil : Self.hanTitleMask(title)
-            simpleTitle = titleAscii || hanMask != nil
+            let simpleMask = titleMask ?? Self.simpleTitleMask(title)
+            simpleTitle = simpleMask != nil
             urlAscii = urlMask != nil
             hostAscii = hostMask != nil
-            byteMask = (titleMask ?? hanMask ?? .max) | (urlMask ?? .max) | (hostMask ?? .max)
+            byteMask = (simpleMask ?? .max) | (urlMask ?? .max) | (hostMask ?? .max)
             if simpleTitle && urlAscii && hostAscii {
                 self.nonAscii = nil
             } else {
@@ -114,15 +114,17 @@ public enum CommandBarScore {
 
         static func printable(_ b: UInt8) -> Bool { b >= 0x20 && b < 0x80 }
 
-        // Basic Han ideographs are already NFC, each a letter and a whole Character among
-        // printable ASCII and other ideographs. No per-word Substrings are needed for these titles.
-        static func hanTitleMask(_ title: String) -> UInt32? {
+        // Each accepted scalar is already NFC and a whole Character among the others.
+        // The non-ASCII letters are Latin-1, Latin Extended-A and basic Han ideographs.
+        static func simpleTitleMask(_ title: String) -> UInt32? {
             var mask: UInt32 = 0
             for scalar in title.unicodeScalars {
-                if (0x20..<0x80).contains(scalar.value) {
-                    mask |= 1 &<< scalar.value
-                } else if !(0x4E00...0x9FFF).contains(scalar.value) {
-                    return nil
+                switch scalar {
+                case " "..."\u{7F}": mask |= 1 &<< scalar.value
+                case "À"..."Ö", "Ø"..."ö", "ø"..."ſ", "\u{4E00}"..."\u{9FFF}": break
+                case "·", "–", "—", "‘", "’", "“", "”", "•", "…", "、", "。", "〈", "〉", "《", "》",
+                     "「", "」", "【", "】", "！", "，", "：", "；", "？", "（", "）": break
+                default: return nil
                 }
             }
             return mask
@@ -307,8 +309,13 @@ public enum CommandBarScore {
                     if query.allWordCharacters {
                         var idx = first
                         while true {
-                            // A high byte here ends a Han letter, so this is still mid-word.
-                            if tBuf[idx - 1] < 0x80 && !isWordByte(tBuf[idx - 1]) { return 85 }
+                            // Among simple scalars only Latin letters start with C3...C5 (two bytes),
+                            // and only Han letters start with E4...E9 (three bytes).
+                            let previous = tBuf[idx - 1]
+                            let midWord = previous < 0x80 ? isWordByte(previous)
+                                : (idx >= 2 && (0xC3...0xC5).contains(tBuf[idx - 2]))
+                                || (idx >= 3 && (0xE4...0xE9).contains(tBuf[idx - 3]))
+                            if !midWord { return 85 }
                             guard let next = findBytes(tBuf, from: idx + 1, qBuf) else { break }
                             idx = next
                         }

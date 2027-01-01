@@ -200,15 +200,17 @@ public final class MCPOnDemand {
 
     /// The id of the agent's request `line`, in the form answerID gives; nil for a notification.
     public nonisolated static func requestID(_ line: Data) -> String? {
-        guard let request = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any], request["method"] != nil,
-              let id = request["id"], !(id is NSNull) else { return nil }
+        guard let request = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else { return nil }
+        return requestID(in: request)
+    }
+
+    fileprivate nonisolated static func requestID(in request: [String: Any]) -> String? {
+        guard request["method"] != nil, let id = request["id"], !(id is NSNull) else { return nil }
         return key(id)
     }
 
-    /// The id of the request `line` cancels, in the form requestID gives; nil for any other line.
-    fileprivate nonisolated static func cancelledID(_ line: Data) -> String? {
-        guard let note = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
-              note["method"] as? String == "notifications/cancelled",
+    fileprivate nonisolated static func cancelledID(in note: [String: Any]) -> String? {
+        guard note["method"] as? String == "notifications/cancelled",
               let id = (note["params"] as? [String: Any])?["requestId"], !(id is NSNull) else { return nil }
         return key(id)
     }
@@ -225,12 +227,17 @@ public struct MCPUnanswered: Sendable {
     public var isEmpty: Bool { lines.isEmpty }
 
     /// The agent's `line` goes to Cra. A request it cancels may get no answer, from Cra or from the bridge.
-    public mutating func sent(_ line: Data) {
-        if let id = MCPOnDemand.requestID(line) {
+    /// Return the initialize ID from the same parse. Connections opened on demand replay
+    /// the handshake separately, so waiting for an initialize here would reparse every call.
+    @discardableResult
+    public mutating func sent(_ line: Data) -> String? {
+        guard let request = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else { return nil }
+        if let id = MCPOnDemand.requestID(in: request) {
             lines.append((id, line))
-        } else if let id = MCPOnDemand.cancelledID(line) {
-            answered(id)
+            return request["method"] as? String == "initialize" ? id : nil
         }
+        if let id = MCPOnDemand.cancelledID(in: request) { answered(id) }
+        return nil
     }
 
     /// Cra answered the request `id` (MCPOnDemand.answerID).

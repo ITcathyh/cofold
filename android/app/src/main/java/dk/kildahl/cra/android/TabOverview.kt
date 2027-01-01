@@ -256,9 +256,7 @@ internal class TabOverview(private val host: MainActivity) : LinearLayout(host) 
 
     private fun filterCards(resetScroll: Boolean) = with(ui) {
         val term = query.text.toString().trim()
-        cards.items = if (term.isEmpty()) tabs else tabs.filter {
-            it.title.contains(term, true) || it.url.contains(term, true)
-        }
+        cards.items = if (term.isEmpty()) tabs else tabs.matchingEntries(term)
         cards.notifyDataSetChanged()
         if (resetScroll) grid.setSelection(0)
         if (cards.items.isEmpty()) {

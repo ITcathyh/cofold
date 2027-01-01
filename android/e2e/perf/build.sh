@@ -11,7 +11,7 @@ cp "$input/app/proguard-rules.pro" "$bench/app/"
 cp android/e2e/perf/BrowserPerf.kt "$bench/app/src/main/java/"
 # Count completed file writes without requiring access to /proc on the device.
 model="$bench/app/src/main/java/dk/kildahl/cra/android/BrowserModels.kt"
-sed '/temporary.writeText(contents)/a\
+sed '/temporary.renameTo(file)/i\
         BrowserPerf.writtenBytes += temporary.length()
 ' "$model" >"$model.tmp"
 mv "$model.tmp" "$model"

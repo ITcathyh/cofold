@@ -125,6 +125,19 @@ struct MCPOnDemandTests {
         #expect((other["error"] as? [String: Any])?["code"] as? Int == -32000)
     }
 
+    @Test func onlyInitializeReportsAHandshakeIDWhileTrackingAllCalls() {
+        var pending = MCPUnanswered()
+        let hello = line(["method": "initialize", "id": "hi/1"])
+        let call = line(["method": "tools/call", "id": 42, "params": ["method": "initialize"]])
+        let cancel = line(["method": "notifications/cancelled", "params": ["requestId": 42]])
+        #expect(pending.sent(Data("not JSON".utf8)) == nil)
+        #expect(pending.sent(hello) == "\"hi/1\"")
+        #expect(pending.sent(call) == nil)
+        #expect(pending.sent(cancel) == nil)
+        #expect(pending.sent(line(["id": "reply", "result": true])) == nil)
+        #expect(pending.takeAll() == [hello])
+    }
+
     /// An answer's id is found the same way whether or not the rest is read (a screenshot's answer is up to 1 MB).
     @Test(.bug("https://github.com/crabrowser/cra/issues/2567")) func answerIDsAreFoundWithoutReadingTheRest() {
         let big = String(repeating: "A", count: 1_000_000)

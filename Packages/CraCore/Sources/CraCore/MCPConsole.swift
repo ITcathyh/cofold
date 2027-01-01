@@ -419,9 +419,10 @@ public struct MCPConsoleLog {
     /// The first message of an agent's window that page_wait event=console waits for, as page_console lists it.
     public func first(in window: MCPEventWait.Window, level: String, match: String?) -> (id: Int, entry: [String: Any])? {
         let wanted = Self.levels(level), seen = window.excluded(.console)
+        let matches = MCPEventWait.matcher(match)
         return entries.first {
             $0.at.isAtOrAfter(window.since) && !seen.contains($0.id) && (wanted.isEmpty || wanted.contains($0.level))
-                && MCPEventWait.matches($0.detailText, match)
+                && matches($0.detailText)
         }.map { ($0.id, Self.listed($0)) }
     }
 

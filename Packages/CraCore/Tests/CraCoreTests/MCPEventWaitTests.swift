@@ -93,6 +93,35 @@ struct MCPEventWaitTests {
         #expect(try #require(network.firstResponse(in: window, match: nil)).id == any.id)
     }
 
+    @Test func responseFilterKeepsCompletionOrderAndMatchesTheRedactedURL() throws {
+        var network = MCPNetworkLog()
+        _ = network.beginCapture()
+        for (id, path) in [("a", "API/one"), ("b", "api/two"), ("c", "api/three?token=hidden")] {
+            request(&network, id, "https://example.com/\(path)", at: 1)
+        }
+        for id in ["c", "b", "a"] { finish(&network, id, at: 2) }
+        var window = MCPEventWait.Window(since: start)
+        #expect(network.firstResponse(in: window, match: "/not-found") == nil)
+        #expect(network.firstResponse(in: window, match: "hidden") == nil)
+        #expect(network.firstResponse(in: window, match: " THREE\n")?.id == 3)
+        for id in 1...3 {
+            let found = try #require(network.firstResponse(in: window, match: "\t/Api/ "))
+            #expect(found.id == id)
+            window.report(.response, id: found.id)
+        }
+        #expect(network.firstResponse(in: window, match: "/Api/") == nil)
+    }
+
+    @Test func consoleMatchesUnicodeAsFoundationDoes() {
+        var console = MCPConsoleLog()
+        log(&console, "Cafe\u{301} 京都", at: 1)
+        let window = MCPEventWait.Window(since: start)
+        for term in [" CAFÉ ", "京都", "Cafe", "京", "e", "not found"] {
+            let expected = "Cafe\u{301} 京都".range(of: term.trimmingCharacters(in: .whitespacesAndNewlines), options: .caseInsensitive) != nil
+            #expect((console.first(in: window, level: "all", match: term) != nil) == expected)
+        }
+    }
+
     @Test func aRequestSentBeforeTheActionCountsWhenItsAnswerComesAfter() {
         var network = MCPNetworkLog()
         _ = network.beginCapture()

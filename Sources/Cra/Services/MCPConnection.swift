@@ -676,8 +676,8 @@ enum MCPConnection {
         func send(_ line: Data) -> SendResult {
             let open = lock.withLock {
                 guard closed == nil else { return false }
-                unanswered.sent(line)
-                if initializeID == nil, MCPOnDemand.isInitialize(line) { initializeID = MCPOnDemand.requestID(line) }
+                let handshakeID = unanswered.sent(line)
+                if initializeID == nil { initializeID = handshakeID }
                 return true
             }
             guard open else { return .closedUnhandled }

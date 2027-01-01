@@ -70,6 +70,42 @@ struct CommandBarScoreTests {
         }
     }
 
+    @Test func titleSeparatorsPreserveWordStartsAndFuzzyGaps() {
+        for separator in "·–—‘’“”•…、。〈〉《》「」【】！，：；？（）" {
+            let row = key("xdocs文档\(separator)docs\(separator)文档", "site.example/guide…", "site.example")
+            #expect(row.nonAscii == nil)
+            #expect(row.words.map(String.init) == ["xdocs文档", "docs", "文档"])
+            for text in ["docs", "文档", "档", "ocs文", "文d档", "档d文", "文档 guide", "docs missing",
+                         "\(separator)doc", "档\(separator)", "docs\(separator)文", "…"] {
+                let query = CommandBarScore.Query(text)
+                let score = CommandBarScore.stringScore(text, row)
+                #expect(CommandBarScore.score(query, row) == score, "\(text) in \(row.title)")
+                let full = query.tokens.count > 1 && score < 30 ? 0 : score
+                #expect(CommandBarScore.score(query, row, requireAllWords: true) == full)
+            }
+        }
+        for title in ["about—e\u{301}", "a—\u{301}docs", "a—文\u{E0100}", "a—👨\u{200D}👩"] {
+            let row = key(title, "", "")
+            for text in ["é", "—", "文", "👨", "docs"] {
+                #expect(CommandBarScore.score(text, row) == CommandBarScore.stringScore(text, row))
+            }
+        }
+    }
+
+    @Test func latinLettersStayInsideWordsWithComposedOrDecomposedQueries() {
+        let row = key("cafédocs — čeština · Łódź 文档", "site.example", "site.example")
+        #expect(row.nonAscii == nil)
+        #expect(CommandBarScore.score("docs", row) == 65)
+        #expect(CommandBarScore.score("češt", row) == 85)
+        for text in ["é", "cafe\u{301}", "c\u{30C}ešt", "ešt", "dź", "łódź 文", "cafdocs", "éč文", "文档 missing"] {
+            let query = CommandBarScore.Query(text)
+            let score = CommandBarScore.stringScore(text, row)
+            #expect(CommandBarScore.score(query, row) == score)
+            let full = query.tokens.count > 1 && score < 30 ? 0 : score
+            #expect(CommandBarScore.score(query, row, requireAllWords: true) == full)
+        }
+    }
+
     @Test func mixedQueriesKeepCharacterGapsAndAddressMatches() {
         let rows = [
             key("swift 开发文档", "site.example/guide…", "site.example"),

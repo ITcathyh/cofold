@@ -58,6 +58,32 @@ class BrowserSuggestionsTest {
         checkQueries(store, " iZm ", "ı", "üB", "中文", "😄", "ς", "/k", "K", "stra", "ß", "𐐨", "absent", "s", "")
     }
 
+    @Test
+    fun libraryAndSuggestionsFindMixedCaseWordsAroundRepeatedDigitsAndIdeographs() = withStore { store ->
+        val names = listOf(
+            "9-9-K9-map", "地東京 地İ地京", "京𐐀-京", "名ſ2/首页", "第3章 第31章", "a1a1a1b", "\ud801𐐨地",
+        )
+        for ((i, title) in names.withIndex()) {
+            val url = "https://example.org/$i/地/$i"
+            store.bookmarks += Bookmark(url = url, title = title)
+            store.history += HistoryEntry(url, title)
+        }
+        val queries = arrayOf(
+            " k9-M ", "i地京", "𐐨-京", "名s2/首", "第31章", "1a1B", "/地/2", "9-9-", "京", "3", "x3", "𐐨地X", "",
+        )
+        checkQueries(store, *queries)
+        val library = LibraryFilter(store.history)
+        for (query in queries) {
+            val term = query.trim()
+            fun matches(entry: LibraryEntry) = entry.title.contains(term, true) || entry.url.contains(term, true)
+            val visits = store.history.filter(::matches)
+            library.search(query)
+            assertEquals(visits, library.shown, query)
+            assertEquals(visits, store.searchHistory(query), query)
+            assertEquals(store.bookmarks.filter(::matches), store.searchBookmarks(query), query)
+        }
+    }
+
     private fun checkQueries(store: BrowserStore, vararg queries: String) {
         for (privateMode in listOf(false, true)) {
             for (query in queries) {

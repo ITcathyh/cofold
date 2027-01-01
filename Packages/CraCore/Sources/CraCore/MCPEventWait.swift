@@ -43,14 +43,27 @@ public enum MCPEventWait {
         return nil
     }
 
-    static func matches(_ text: String, _ match: String?) -> Bool {
-        guard let match else { return true }
-        return text.range(of: match.trimmingCharacters(in: .whitespacesAndNewlines), options: .caseInsensitive) != nil
+    // Prepare once per scan. Only plain ASCII has the same case-insensitive matches
+    // on bytes as on strings. Keep Foundation's Unicode folding for everything else.
+    static func matcher(_ match: String?) -> (String) -> Bool {
+        guard let term = match?.trimmingCharacters(in: .whitespacesAndNewlines) else { return { _ in true } }
+        let ascii = term.utf8.allSatisfy { (32...126).contains($0) } ? Array(term.lowercased().utf8) : []
+        return { text in
+            guard !ascii.isEmpty, !text.isEmpty, text.utf8.allSatisfy({ (32...126).contains($0) }) else {
+                return text.range(of: term, options: .caseInsensitive) != nil
+            }
+            var folded = text.lowercased()
+            return folded.withUTF8 { bytes in
+                ascii.withUnsafeBufferPointer { needle in
+                    memmem(bytes.baseAddress!, bytes.count, needle.baseAddress!, needle.count) != nil
+                }
+            }
+        }
     }
 
     /// The dialog open now, when it is the one waited for.
     public static func matches(dialog: [String: Any], match: String?) -> Bool {
-        matches(dialog["message"] as? String ?? "", match)
+        matcher(match)(dialog["message"] as? String ?? "")
     }
 
     /// What a wait that ended without its event says. Capture that this wait itself turned on can't have seen what came

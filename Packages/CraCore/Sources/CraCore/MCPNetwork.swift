@@ -597,13 +597,14 @@ public struct MCPNetworkLog: Sendable {
             let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             return trimmed.isEmpty ? nil : trimmed.lowercased()
         }
-        let matching = entries.filter { entry in
-            (!writesOnly || entry.isWrite)
+        let matching = entries.indices.filter { index in
+            let entry = entries[index]
+            return (!writesOnly || entry.isWrite)
                 && (!failedOnly || entry.isFailed)
                 && (wantedTypes.map { $0.contains(entry.type.lowercased()) } ?? true)
                 && (needle.map { entry.url.lowercased().contains($0) } ?? true)
         }
-        var shown = matching.suffix(Self.listLimit).map { Self.describeListEntry($0, includeID: true) }
+        var shown = matching.suffix(Self.listLimit).map { Self.describeListEntry(entries[$0], includeID: true) }
 
         func makePayload() -> [String: Any] {
             var p: [String: Any] = [
@@ -632,12 +633,19 @@ public struct MCPNetworkLog: Sendable {
     /// every letter but the last. `match` sees the redacted URL, so it can't probe for a secret in it.
     public func firstResponse(in window: MCPEventWait.Window, match: String?) -> (id: Int, entry: [String: Any])? {
         let seen = window.excluded(.response)
-        return entries.compactMap { entry -> (at: Date, entry: Entry)? in
-            guard let at = entry.settledAt, at.isAtOrAfter(window.since), entry.state != .canceled, !seen.contains(entry.id),
-                  MCPEventWait.matches(entry.url, match) else { return nil }
-            return (at, entry)
-        }.min { ($0.at, $0.entry.id) < ($1.at, $1.entry.id) }
-            .map { ($0.entry.id, Self.describeListEntry($0.entry, includeID: true)) }
+        let matches = MCPEventWait.matcher(match)
+        // Entries are in request ID order, so the first match wins ties in completion time.
+        var first: (at: Date, index: Int)?
+        for index in entries.indices {
+            guard let at = entries[index].settledAt, at.isAtOrAfter(window.since) else { continue }
+            if let first, !(at < first.at) { continue }
+            let entry = entries[index]
+            guard entry.state != .canceled, !seen.contains(entry.id), matches(entry.url) else { continue }
+            first = (at, index)
+        }
+        guard let first else { return nil }
+        let entry = entries[first.index]
+        return (entry.id, Self.describeListEntry(entry, includeID: true))
     }
 
     public func detailPlan(id: Int) -> DetailLookup {
@@ -801,22 +809,12 @@ public struct MCPNetworkLog: Sendable {
             entries[idx].requestContentLength = Self.extractContentLength(filtered)
         }
         let (extra, extraTrunc) = Self.sanitizeHeaders(filtered, extraVisibleNames: extraVisibleHeaders)
-        var merged = entries[idx].requestHeaders
+        var merged = HeaderBuffer(entries[idx].requestHeaders)
         var truncated = entries[idx].requestHeadersTruncated || extraTrunc
         for key in extra.keys.sorted() {
-            if merged[key] == nil && merged.count >= Self.maxHeadersPerSide {
-                truncated = true
-                continue
-            }
-            var candidate = merged
-            candidate[key] = extra[key]
-            if Self.jsonBytes(candidate) > Self.maxHeadersBytesPerSide {
-                truncated = true
-                continue
-            }
-            merged = candidate
+            if !merged.insert(key, extra[key]!) { truncated = true }
         }
-        entries[idx].requestHeaders = merged
+        entries[idx].requestHeaders = merged.values
         entries[idx].requestHeadersTruncated = truncated
     }
 
@@ -880,23 +878,13 @@ public struct MCPNetworkLog: Sendable {
         let filtered = rawHeaders.filter { !$0.key.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix(":") }
         guard !filtered.isEmpty else { return }
         let (extra, extraTrunc) = Self.sanitizeHeaders(filtered, extraVisibleNames: extraVisibleHeaders)
-        var merged = entries[idx].responseHeaders
+        var merged = HeaderBuffer(entries[idx].responseHeaders)
         var truncated = entries[idx].responseHeadersTruncated || extraTrunc
         for key in extra.keys.sorted() {
-            if merged[key] != nil { continue }
-            if merged.count >= Self.maxHeadersPerSide {
-                truncated = true
-                continue
-            }
-            var candidate = merged
-            candidate[key] = extra[key]
-            if Self.jsonBytes(candidate) > Self.maxHeadersBytesPerSide {
-                truncated = true
-                continue
-            }
-            merged = candidate
+            if merged.values[key] != nil { continue }
+            if !merged.insert(key, extra[key]!) { truncated = true }
         }
-        entries[idx].responseHeaders = merged
+        entries[idx].responseHeaders = merged.values
         entries[idx].responseHeadersTruncated = truncated
     }
 
@@ -1014,6 +1002,37 @@ public struct MCPNetworkLog: Sendable {
         "hx-redirect", "hx-location", "hx-push-url", "hx-replace-url", "hx-current-url",
     ]
 
+    /// A UTF-8 byte costs at most six bytes in JSON (a control escape). Most header sets
+    /// fit even at this upper bound. Only near the limit do we need the encoder's exact size.
+    private struct HeaderBuffer {
+        var values: [String: String]
+        private var upperBound: Int
+
+        init(_ values: [String: String] = [:]) {
+            self.values = values
+            upperBound = values.reduce(2) { $0 + Self.cost($1.key, $1.value) }
+        }
+
+        private static func cost(_ key: String, _ value: String) -> Int {
+            6 + 6 * (key.utf8.count + value.utf8.count) // quotes, colon and a possible comma
+        }
+
+        mutating func insert(_ key: String, _ value: String) -> Bool {
+            if values.count >= maxHeadersPerSide && values[key] == nil { return false }
+            let old = values.updateValue(value, forKey: key)
+            var size = upperBound + Self.cost(key, value)
+            if size > maxHeadersBytesPerSide {
+                size = jsonBytes(values)
+                guard size <= maxHeadersBytesPerSide else {
+                    values[key] = old
+                    return false
+                }
+            }
+            upperBound = size
+            return true
+        }
+    }
+
     public static func sanitizeHeaders(
         _ raw: [String: Any],
         extraVisibleNames: Set<String> = []
@@ -1039,10 +1058,10 @@ public struct MCPNetworkLog: Sendable {
             }
         }
         let sortedKeys = byName.keys.sorted()
-        var out: [String: String] = [:]
+        var out = HeaderBuffer()
         var truncated = false
         for rawName in sortedKeys {
-            if out.count >= maxHeadersPerSide {
+            if out.values.count >= maxHeadersPerSide {
                 truncated = true
                 break
             }
@@ -1071,15 +1090,12 @@ public struct MCPNetworkLog: Sendable {
             }
             let (boundedValue, valTrunc) = truncateJSONBytes(sanitized, maxBytes: maxHeaderValueBytes)
             if valTrunc { truncated = true }
-            var candidate = out
-            candidate[name] = boundedValue
-            if jsonBytes(candidate) > maxHeadersBytesPerSide {
+            if !out.insert(name, boundedValue) {
                 truncated = true
                 break
             }
-            out = candidate
         }
-        return (out, truncated)
+        return (out.values, truncated)
     }
 
     public static func redactURLHeaderValue(_ raw: String) -> String {
@@ -1806,7 +1822,7 @@ public struct MCPNetworkLog: Sendable {
     }
 
     private static func jsonBytes(_ value: Any) -> Int {
-        (try? JSONSerialization.data(withJSONObject: [value], options: [.sortedKeys])).map { max(0, $0.count - 2) } ?? Int.max
+        (try? JSONSerialization.data(withJSONObject: [value])).map { max(0, $0.count - 2) } ?? Int.max
     }
 
     private static func nonEmpty(_ raw: Any?) -> String? {

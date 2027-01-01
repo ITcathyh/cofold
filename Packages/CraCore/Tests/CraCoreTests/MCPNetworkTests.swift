@@ -232,6 +232,37 @@ struct MCPNetworkTests {
         #expect(respH["server-timing"]?.contains("Basic …") == true && respH["server-timing"]?.contains(jwt) == false)
     }
 
+    @Test func headerBudgetCountsEscapesAndKeepsTheOldValueWhenAnUpdateWouldOverflow() throws {
+        var log = MCPNetworkLog()
+        let large = String(repeating: "a", count: 990)
+        var headers = Dictionary(uniqueKeysWithValues: (0..<16).map { ("x-\($0)", large) })
+        headers["a"] = "original"
+        let visible = Set(headers.keys).union(["b", "c"])
+        let escaped = String(repeating: "/\"\u{1}京", count: 70)
+        let extra = ["a": escaped, "b": escaped, "c": "fits"]
+        let tooLarge = headers.merging(["a": escaped]) { _, new in new }
+        #expect(try JSONSerialization.data(withJSONObject: tooLarge).count > MCPNetworkLog.maxHeadersBytesPerSide)
+        log.recordEvent(method: "Network.requestWillBeSent", params: req(id: "a", headers: headers),
+                        extraVisibleRequestHeaders: visible)
+        log.recordEvent(method: "Network.requestWillBeSentExtraInfo", params: ["requestId": "a", "headers": extra],
+                        extraVisibleRequestHeaders: visible)
+        log.recordEvent(method: "Network.responseReceived", params: resp(id: "a", headers: headers),
+                        extraVisibleResponseHeaders: visible)
+        log.recordEvent(method: "Network.responseReceivedExtraInfo", params: ["requestId": "a", "headers": extra],
+                        extraVisibleResponseHeaders: visible)
+        guard case .found(let plan) = log.detailPlan(id: 1) else { Issue.record("Expected entry 1"); return }
+        let detail = plan.buildPayload(allowsScripts: false, includeBody: false)
+        headers["c"] = "fits"
+        for side in ["request", "response"] {
+            #expect(detail[side + "Headers"] as? [String: String] == headers)
+            #expect(detail[side + "HeadersTruncated"] as? Bool == true)
+        }
+        headers["z"] = escaped
+        let bounded = MCPNetworkLog.sanitizeHeaders(headers, extraVisibleNames: visible.union(["z"]))
+        #expect(bounded.truncated && bounded.headers["z"] == nil)
+        #expect(try JSONSerialization.data(withJSONObject: bounded.headers).count <= MCPNetworkLog.maxHeadersBytesPerSide)
+    }
+
     @Test func bodiesNeedScriptsAllowed() {
         // A body can hold what redaction by field name misses (a card number under "number"), so with page_evaluate
         // off no body is read; headers, redirects and timing still are.

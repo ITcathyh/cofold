@@ -1,6 +1,7 @@
 package dk.kildahl.cra.android
 
 import android.content.Context
+import java.io.DataInputStream
 import java.io.File
 import java.net.URI
 import java.util.UUID
@@ -8,6 +9,8 @@ import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.zip.Deflater
+import java.util.zip.InflaterInputStream
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -91,6 +94,8 @@ object BrowserSearch {
     }
 }
 
+private const val HISTORY_LIMIT = 500
+
 class BrowserStore(context: Context) {
     private val directory = File(context.filesDir, "cofold")
     private val sessionFile = File(directory, "session.json")
@@ -111,10 +116,54 @@ class BrowserStore(context: Context) {
         var selectedId: String?,
         val spaces: List<BrowserSpace>,
         val tabs: MutableList<BrowserTab>,
-        val archived: List<BrowserTab>,
-        val bookmarks: List<Bookmark>,
-        val readingList: List<ReadingListEntry>,
+        val archived: SavedList<BrowserTab>,
+        val bookmarks: SavedList<Bookmark>,
+        val readingList: SavedList<ReadingListEntry>,
     )
+
+    // Only the writer accesses encoded bytes. The three lists retain at most 384 KiB in total.
+    private data class SavedList<T>(val items: List<T>) {
+        private var encoded: ByteArray? = null
+        private var expandedSize = 0
+
+        fun encode(transform: (List<T>) -> String): ByteArray {
+            encoded?.let { bytes ->
+                if (expandedSize == 0) return bytes
+                runCatching {
+                    DataInputStream(InflaterInputStream(bytes.inputStream())).use { input ->
+                        val result = ByteArray(expandedSize)
+                        input.readFully(result)
+                        check(input.read() == -1)
+                        return result
+                    }
+                }
+                encoded = null
+            }
+            val data = transform(items).toByteArray()
+            val limit = 128 * 1024
+            if (data.size <= limit) {
+                encoded = data
+            } else if (expandedSize == 0) {
+                // Try once per list. Failure only disables reuse, never the plain JSON write.
+                expandedSize = data.size
+                encoded = runCatching { compress(data, limit) }.getOrNull()
+            }
+            return data
+        }
+
+        private fun compress(data: ByteArray, limit: Int): ByteArray? {
+            val compressor = Deflater(Deflater.BEST_SPEED)
+            try {
+                compressor.setInput(data)
+                compressor.finish()
+                val buffer = ByteArray(limit)
+                val length = compressor.deflate(buffer)
+                return if (compressor.finished()) buffer.copyOf(length) else null
+            } finally {
+                compressor.end()
+            }
+        }
+    }
 
     private val saveExecutor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { runnable ->
         Thread(runnable, "CofoldStoreSave").apply { isDaemon = true }
@@ -124,8 +173,9 @@ class BrowserStore(context: Context) {
     private var saveDeadline = 0L
     private var pendingSession: Session? = null
     private var pendingHistory: List<HistoryEntry>? = null
-    private var lastSession: Session? = null
+    @Volatile private var lastSession: Session? = null
     private var lastHistory: List<HistoryEntry>? = null
+    private var historyRows: Map<HistoryEntry, String> = emptyMap()
 
     init {
         directory.mkdirs()
@@ -222,7 +272,8 @@ class BrowserStore(context: Context) {
 
         // Keep only the best matching tab per URL. Strict comparison preserves input order on ties.
         val best = ArrayList<BrowserTab>(limit)
-        for (tab in tabs) {
+        for (i in tabs.indices) {
+            val tab = tabs[i]
             if (tab.incognito != privateMode || tab.url.startsWith("about:")) continue
             if (best.size == limit && !precedes(tab, best.last())) continue
             if (!term.matches(tab.title) && !term.matches(tab.url)) continue
@@ -236,18 +287,24 @@ class BrowserStore(context: Context) {
             while (index > 0 && precedes(tab, best[index - 1])) index--
             best.add(index, tab)
         }
-        val results = best.mapTo(ArrayList(limit)) { AddressSuggestion(it.url, it.title, it, false) }
+        val results = ArrayList<AddressSuggestion>(limit)
+        for (i in best.indices) {
+            val tab = best[i]
+            results += AddressSuggestion(tab.url, tab.title, tab, false)
+        }
         if (privateMode || results.size == limit) return results
 
         fun add(url: String, title: String, bookmark: Boolean) {
             if (url.startsWith("about:") || (!term.matches(title) && !term.matches(url))) return
             if (results.none { it.url == url }) results += AddressSuggestion(url, title, null, bookmark)
         }
-        for (entry in bookmarks) {
+        for (i in bookmarks.indices) {
+            val entry = bookmarks[i]
             add(entry.url, entry.title, true)
             if (results.size == limit) return results
         }
-        for (entry in history) {
+        for (i in history.indices) {
+            val entry = history[i]
             add(entry.url, entry.title, false)
             if (results.size == limit) break
         }
@@ -342,8 +399,8 @@ class BrowserStore(context: Context) {
         val closing = tabs.filter { spaceId == null || it.spaceId == spaceId }
         if (closing.isEmpty()) return 0
         val selectedWasClosed = closing.any { it.id == selectedId }
-        closing.filterNot { it.incognito || it.url.startsWith("about:") }.forEach { archived.add(0, it) }
-        tabs.removeAll(closing.toSet())
+        archived.addAll(0, closing.asReversed().filterNot { it.incognito || it.url.startsWith("about:") })
+        if (spaceId == null) tabs.clear() else tabs.removeAll { it.spaceId == spaceId }
         if (tabs.isEmpty()) tabs += BrowserTab(spaceId = spaceId ?: BrowserSpace.defaultId)
         if (selectedWasClosed || selectedId == null || tabs.none { it.id == selectedId }) selectedId = tabs.last().id
         save()
@@ -355,13 +412,13 @@ class BrowserStore(context: Context) {
     fun searchHistory(query: String): List<HistoryEntry> {
         val term = query.trim()
         if (term.isEmpty()) return history.toList()
-        return history.filter { it.title.contains(term, ignoreCase = true) || it.url.contains(term, ignoreCase = true) }
+        return history.matchingEntries(term)
     }
 
     fun searchBookmarks(query: String): List<Bookmark> {
         val term = query.trim()
         if (term.isEmpty()) return bookmarks.toList()
-        return bookmarks.filter { it.title.contains(term, ignoreCase = true) || it.url.contains(term, ignoreCase = true) }
+        return bookmarks.matchingEntries(term)
     }
 
     private fun webDestination(input: String): String? {
@@ -380,7 +437,22 @@ class BrowserStore(context: Context) {
 
     fun closeOthers(others: List<BrowserTab>) {
         if (others.isEmpty()) return
-        for (tab in others) removeTab(tab.id, archive = !tab.incognito, persist = false)
+        val remaining = tabs.associateByTo(HashMap()) { it.id }
+        if (remaining.size != tabs.size || selectedId !in remaining || others.any { it.id == selectedId }) {
+            // Selection changes during the prompt and duplicate imported IDs need sequential removal.
+            for (tab in others) removeTab(tab.id, archive = !tab.incognito, persist = false)
+        } else {
+            val closing = others.mapNotNull { request ->
+                remaining.remove(request.id)?.takeUnless { request.incognito || it.incognito }
+            }
+            tabs.removeAll { it.id !in remaining }
+            val seen = HashSet<Pair<String, String>>()
+            val newest = closing.asReversed().filter { seen.add(it.url to it.title) }
+            if (newest.isNotEmpty()) {
+                archived.removeAll { (it.url to it.title) in seen }
+                archived.addAll(0, newest)
+            }
+        }
         save()
     }
 
@@ -417,7 +489,7 @@ class BrowserStore(context: Context) {
         val normalizedTitle = title.ifBlank { BrowserSearch.display(url) }
         history.removeAll { it.url == url }
         history.add(0, HistoryEntry(url, normalizedTitle))
-        while (history.size > 500) history.removeAt(history.lastIndex)
+        while (history.size > HISTORY_LIMIT) history.removeAt(history.lastIndex)
         scheduleHistorySave()
     }
 
@@ -455,7 +527,7 @@ class BrowserStore(context: Context) {
         flushSaves()
         val root = JSONObject().put("version", 2)
             .put("session", sessionSnapshot().json())
-            .put("history", historyJson(history))
+            .put("history", history.toJson(::historyEntryJson))
             .put("bookmarks", bookmarks.toJson(::bookmarkJson))
             .put("readingList", readingList.toJson(::readingListJson))
         return root.toString(2)
@@ -670,50 +742,105 @@ class BrowserStore(context: Context) {
         if (session != null && session != lastSession) {
             runCatching {
                 directory.mkdirs()
-                writeAtomically(sessionFile, session.json().toString())
+                session.write()
                 lastSession = session
+            }.onFailure {
+                synchronized(saveLock) { if (pendingSession == null) pendingSession = session }
             }
         }
         if (visits != null && visits != lastHistory) {
             runCatching {
-                writeAtomically(historyFile, historyJson(visits).toString())
+                writeHistory(visits)
                 lastHistory = visits
+            }.onFailure {
+                synchronized(saveLock) { if (pendingHistory == null) pendingHistory = visits }
             }
         }
     }
 
+    private fun writeHistory(visits: List<HistoryEntry>) {
+        var remaining = 64 * 1024
+        val rows = HashMap<HistoryEntry, String>(visits.size.coerceAtMost(HISTORY_LIMIT))
+        val contents = visits.joinToString(",", "[", "]") { entry ->
+            val text = historyRows[entry] ?: historyEntryJson(entry).toString()
+            if (text.length <= remaining && rows.size < HISTORY_LIMIT) {
+                rows[entry] = text
+                remaining -= text.length
+            }
+            text
+        }
+        writeAtomically(historyFile, contents.toByteArray())
+        historyRows = rows
+    }
+
     private fun persistedSelection() = if (selected?.incognito == true) regularSelection else selectedId
 
-    private fun sessionSnapshot() = Session(
-        persistedSelection(),
-        spaces.map { it.copy() },
-        tabs.mapNotNullTo(ArrayList()) { if (it.incognito) null else it.copy() },
-        archived.map { it.copy() },
-        bookmarks.toList(),
-        readingList.map { it.copy() },
-    )
+    private fun sessionSnapshot(): Session {
+        val last = lastSession
+        return Session(
+            persistedSelection(),
+            spaces.map { it.copy() },
+            tabs.mapNotNullTo(ArrayList(tabs.size)) { if (it.incognito) null else it.copy() },
+            last?.archived?.takeIf { it.items == archived } ?: SavedList(archived.map { it.copy() }),
+            last?.bookmarks?.takeIf { it.items == bookmarks } ?: SavedList(bookmarks.toList()),
+            last?.readingList?.takeIf { it.items == readingList } ?: SavedList(readingList.map { it.copy() }),
+        )
+    }
 
-    private fun Session.json(): JSONObject = JSONObject().put("selectedId", selectedId)
+    private fun Session.headerJson(): JSONObject = JSONObject().put("selectedId", selectedId)
         .put("spaces", spaces.toJson { space ->
             JSONObject().put("id", space.id).put("name", space.name).put("color", space.color)
         })
-        .put("tabs", tabs.toJson(::tabJson))
-        .put("archived", archived.toJson(::tabJson))
-        .put("bookmarks", bookmarks.toJson(::bookmarkJson))
-        .put("readingList", readingList.toJson(::readingListJson))
 
-    private fun historyJson(visits: List<HistoryEntry>) = visits.toJson { item ->
-        JSONObject().put("url", item.url).put("title", item.title).put("visitedAt", item.visitedAt)
+    private fun Session.json(): JSONObject = headerJson()
+        .put("tabs", tabs.toJson(::tabJson))
+        .put("archived", archived.items.toJson(::tabJson))
+        .put("bookmarks", bookmarks.items.toJson(::bookmarkJson))
+        .put("readingList", readingList.items.toJson(::readingListJson))
+
+    private fun Session.write() {
+        val header = headerJson().toString().dropLast(1)
+        writeAtomically(
+            sessionFile,
+            "$header,\"tabs\":".toByteArray(), tabsJson(tabs).toByteArray(),
+            ",\"archived\":".toByteArray(), archived.encode(::tabsJson),
+            ",\"bookmarks\":".toByteArray(), bookmarks.encode { it.toJson(::bookmarkJson).toString() },
+            ",\"readingList\":".toByteArray(), readingList.encode { it.toJson(::readingListJson).toString() },
+            "}".toByteArray(),
+        )
     }
 
-    private fun tabJson(tab: BrowserTab): JSONObject = JSONObject()
-        .put("id", tab.id)
-        .put("url", tab.url)
-        .put("title", tab.title)
-        .put("lastActive", tab.lastActive)
-        .put("incognito", tab.incognito)
-        .put("spaceId", tab.spaceId)
-        .put("pinned", tab.pinned)
+    private inline fun BrowserTab.fields(put: (String, Any) -> Unit) {
+        put("id", id)
+        put("url", url)
+        put("title", title)
+        put("lastActive", lastActive)
+        put("incognito", incognito)
+        put("spaceId", spaceId)
+        put("pinned", pinned)
+    }
+
+    private fun tabJson(tab: BrowserTab): JSONObject = JSONObject().apply {
+        tab.fields { key, value -> put(key, value) }
+    }
+
+    private fun tabsJson(tabs: List<BrowserTab>): String = buildString(tabs.size * 160) {
+        append('[')
+        tabs.forEachIndexed { index, tab ->
+            if (index != 0) append(',')
+            var separator = '{'
+            tab.fields { key, value ->
+                append(separator).append('"').append(key).append("\":")
+                separator = ','
+                if (value is String) append(JSONObject.quote(value)) else append(value)
+            }
+            append('}')
+        }
+        append(']')
+    }
+
+    private fun historyEntryJson(item: HistoryEntry) =
+        JSONObject().put("url", item.url).put("title", item.title).put("visitedAt", item.visitedAt)
 
     private fun bookmarkJson(bookmark: Bookmark): JSONObject = JSONObject()
         .put("id", bookmark.id)
@@ -728,25 +855,62 @@ class BrowserStore(context: Context) {
         .put("addedAt", item.addedAt)
         .put("isRead", item.isRead)
 
-    private fun writeAtomically(file: File, contents: String) {
+    private fun writeAtomically(file: File, vararg parts: ByteArray) {
         val temporary = File(file.parentFile, "${file.name}.tmp")
-        temporary.writeText(contents)
-        if (!temporary.renameTo(file)) file.writeText(contents)
+        var renamed = false
+        try {
+            temporary.outputStream().use { stream ->
+                for (part in parts) stream.write(part)
+            }
+            renamed = temporary.renameTo(file)
+            check(renamed)
+        } finally {
+            if (!renamed && temporary.isFile) temporary.delete()
+        }
     }
 }
 
+internal fun <T : LibraryEntry> List<T>.matchingEntries(term: String): List<T> {
+    val query = SuggestionQuery(term)
+    val results = ArrayList<T>()
+    for (i in indices) {
+        val entry = this[i]
+        if (query.matches(entry.title) || query.matches(entry.url)) results += entry
+    }
+    return results
+}
+
 private class SuggestionQuery(private val term: String) {
-    private val first = term.firstOrNull() ?: '\u0000'
-    private val lower = first.lowercaseChar()
-    private val upper = first.uppercaseChar()
+    // ASCII nonletters and CJK ideographs must match exactly. Avoid fixed offsets
+    // for surrogates because regionMatches may compare code points across them.
+    private val anchor = if (term.any { it.isSurrogate() }) -1 else term.indexOfLast {
+        it.isIdeograph() || (it.code < 128 && !it.isLetter())
+    }
+    // Match the platform's uppercase-then-lowercase comparison (e.g. ſ, İ, K).
+    private val lower = (term.firstOrNull() ?: '\u0000').uppercaseChar().lowercaseChar()
+    private val upper = lower.uppercaseChar()
+
+    private fun Char.isIdeograph() = this in '\u3400'..'\u9fff'
+
+    private fun matchesAtAnchor(value: String): Boolean {
+        if (term.length > value.length) return false
+        val char = term[anchor]
+        var position = value.indexOf(char, anchor)
+        while (position >= 0) {
+            if (value.regionMatches(position - anchor, term, 0, term.length, ignoreCase = true)) return true
+            position = value.indexOf(char, position + 1)
+        }
+        return false
+    }
 
     fun matches(value: String): Boolean {
         if (term.isEmpty()) return true
-        if (first.code >= 128) return value.contains(term, ignoreCase = true)
+        if (anchor >= 0) return matchesAtAnchor(value)
         for (index in 0..value.length - term.length) {
-            // Only rule out ASCII mismatches. Even an ASCII query can match e.g. İ or K.
             val char = value[index]
-            if (char.code < 128 && char != lower && char != upper) continue
+            if (char.code < 128) {
+                if (char != lower && char != upper) continue
+            } else if (char.isIdeograph() && char != lower) continue
             if (value.regionMatches(index, term, 0, term.length, ignoreCase = true)) return true
         }
         return false

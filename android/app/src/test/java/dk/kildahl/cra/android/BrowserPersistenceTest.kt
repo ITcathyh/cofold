@@ -3,6 +3,7 @@ package dk.kildahl.cra.android
 import android.content.ContextWrapper
 import java.io.File
 import java.nio.file.Files
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -176,5 +177,189 @@ class BrowserPersistenceTest {
         assertTrue(store.archived.isEmpty())
         assertEquals(keep.id, store.selectedId)
         assertFalse(File(directory, "session.json").readText().contains(".example"))
+    }
+
+    @Test
+    fun sessionMatchesExportAcrossNavigationLibraryEditsAndReload() = withStore { store, directory ->
+        val page = store.open("https://example.org/京都")
+        val title = "京都 \uD83D\uDE00\n\t\u0000\\\"</script>"
+        val bookmark = store.addBookmark(page.url, title)!!
+        val reading = store.addToReadingList(page.url, title)!!
+        val archived = store.open("https://archive.example")
+        store.archive(archived.id)
+        val file = File(directory, "session.json")
+        fun checkSaved() {
+            store.flushSaves()
+            val saved = JSONObject(file.readText())
+            val exported = JSONObject(store.exportData()).getJSONObject("session")
+            assertEquals(exported.toString(), saved.toString())
+        }
+        store.update(page.id, title = title)
+        checkSaved()
+        store.markReadingListRead(reading.url)
+        store.addBookmark(bookmark.url, "Renamed")
+        store.update(page.id, title = "Next")
+        checkSaved()
+
+        val context = object : ContextWrapper(null) {
+            override fun getFilesDir() = directory.parentFile
+        }
+        val reloaded = BrowserStore(context)
+        try {
+            assertEquals(store.tabs, reloaded.tabs)
+            assertEquals(store.archived, reloaded.archived)
+            assertEquals(store.bookmarks, reloaded.bookmarks)
+            assertEquals(store.readingList, reloaded.readingList)
+        } finally {
+            reloaded.close()
+        }
+        store.clearArchived()
+        store.clearBookmarks()
+        store.clearReadingList()
+        store.update(page.id, title = "Cleared")
+        checkSaved()
+    }
+
+    @Test
+    fun failedSessionWriteDoesNotPublishOrReuseStaleLibraryData() = withStore { store, directory ->
+        val page = store.selected!!
+        val file = File(directory, "session.json")
+        val temp = File(directory, "session.json.tmp")
+        store.addBookmark("https://old.example", "Old")
+        val before = file.readText()
+        assertTrue(temp.mkdir())
+        store.addBookmark("https://new.example", "New")
+        assertEquals(before, file.readText())
+        assertTrue(temp.delete())
+        store.flushSaves()
+        assertEquals(2, JSONObject(file.readText()).getJSONArray("bookmarks").length())
+        store.update(page.id, title = "Next")
+        store.flushSaves()
+        val saved = JSONObject(file.readText()).getJSONArray("bookmarks")
+        assertEquals(listOf("New", "Old"), List(saved.length()) { saved.getJSONObject(it).getString("title") })
+    }
+
+    @Test
+    fun closeOthersUsesPromptOrderAndSkipsAlreadyClosedPages() = withStore { store, _ ->
+        val first = store.open("https://repeat.example")
+        val second = store.open("https://repeat.example")
+        val closed = store.open("https://closed.example")
+        val third = store.open("https://third.example")
+        val keep = store.open("https://keep.example")
+        store.close(closed.id)
+        store.closeOthers(listOf(second, third, closed, first))
+        assertEquals(listOf(first, third), store.archived)
+        assertEquals(keep.id, store.selectedId)
+    }
+
+    @Test
+    fun revisitsAndRemovalKeepOnlyTheLatestHistoryInOrder() = withStore { store, directory ->
+        val file = File(directory, "history.json")
+        val url = "https://repeat.example"
+        store.addHistory(url, "Old")
+        store.addHistory("https://keep.example", "Keep")
+        store.flushSaves()
+        store.addHistory(url, "京都\n\"Quoted\"")
+        store.flushSaves()
+        val history = JSONArray(file.readText())
+        assertEquals(2, history.length())
+        assertEquals("京都\n\"Quoted\"", history.getJSONObject(0).getString("title"))
+        assertEquals("Keep", history.getJSONObject(1).getString("title"))
+        store.removeHistory(url)
+        assertFalse(file.readText().contains(url))
+        store.clearHistory()
+        assertEquals("[]", file.readText())
+    }
+
+    @Test
+    fun closeAllKeepsDuplicatePagesInReverseOrderAndLeavesOtherSpacesSelected() = withStore { store, _ ->
+        val home = store.selected!!
+        val first = store.open("https://repeat.example")
+        val second = store.open(first.url)
+        store.open("https://private.example", incognito = true)
+        val keep = store.open("https://keep.example", spaceId = store.createSpace("Work").id)
+        assertEquals(4, store.closeAll(home.spaceId))
+        assertEquals(listOf(second, first), store.archived)
+        assertEquals(listOf(keep), store.tabs)
+        assertEquals(keep.id, store.selectedId)
+    }
+
+    @Test
+    fun failedPublishDiscardsTemporaryHistoryAndAllowsRetry() = withStore { store, directory ->
+        val file = File(directory, "history.json")
+        assertTrue(file.mkdir())
+        store.addHistory("https://first.example", "First")
+        store.flushSaves()
+        assertFalse(File(directory, "history.json.tmp").exists())
+        assertTrue(file.delete())
+        store.addHistory("https://second.example", "Second")
+        store.flushSaves()
+        assertEquals(2, JSONArray(file.readText()).length())
+    }
+
+    @Test
+    fun failedRenameKeepsThePreviousHistoryUntilRetry() = withStore { store, directory ->
+        val saved = File(directory, "history.json")
+        store.addHistory("https://first.example", "First")
+        store.flushSaves()
+        val original = saved.readText()
+
+        // On the JVM rename uses the directory path, while opening a stream would overwrite saved.
+        val blocked = object : File(directory, "blocked") {
+            override fun getPath(): String = saved.path
+        }
+        assertTrue(File(directory, "blocked").mkdir())
+        val target = BrowserStore::class.java.getDeclaredField("historyFile").apply { isAccessible = true }
+        target.set(store, blocked)
+        store.addHistory("https://second.example", "Second")
+        store.flushSaves()
+        assertEquals(original, saved.readText())
+        assertFalse(File(directory, "blocked.tmp").exists())
+
+        target.set(store, saved)
+        store.flushSaves()
+        assertEquals(2, JSONArray(saved.readText()).length())
+    }
+
+    @Test
+    fun largeListsRoundTripAndClearEvenWhenTheyExceedTheCacheBudget() = withStore { store, directory ->
+        val random = Random(42)
+        val repeated = "京都".repeat(100)
+        repeat(500) { i ->
+            val url = "https://example.org/$i"
+            val varied = buildString { repeat(500) { append(random.nextInt(32, 127).toChar()) } }
+            store.bookmarks += Bookmark("b$i", url, varied)
+            store.archived += BrowserTab("t$i", url, repeated)
+            store.readingList += ReadingListEntry("r$i", url, repeated)
+            store.history += HistoryEntry(url, repeated)
+        }
+        store.addHistory("https://latest.example", "Latest")
+        store.update(store.selectedId!!, title = "First")
+        store.flushSaves()
+        store.update(store.selectedId!!, title = "Second")
+        store.flushSaves()
+
+        val context = object : ContextWrapper(null) {
+            override fun getFilesDir() = directory.parentFile
+        }
+        val reloaded = BrowserStore(context)
+        try {
+            assertEquals(store.tabs, reloaded.tabs)
+            assertEquals(store.archived, reloaded.archived)
+            assertEquals(store.bookmarks, reloaded.bookmarks)
+            assertEquals(store.readingList, reloaded.readingList)
+            assertEquals(store.history, reloaded.history)
+            reloaded.clearArchived()
+            reloaded.clearBookmarks()
+            reloaded.clearReadingList()
+            reloaded.clearHistory()
+            val saved = JSONObject(File(directory, "session.json").readText())
+            for (key in listOf("archived", "bookmarks", "readingList")) {
+                assertEquals(0, saved.getJSONArray(key).length())
+            }
+            assertEquals("[]", File(directory, "history.json").readText())
+        } finally {
+            reloaded.close()
+        }
     }
 }
