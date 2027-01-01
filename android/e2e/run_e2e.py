@@ -193,6 +193,9 @@ def main():
     tap_description("Regular tabs", "Cofold Second")
     tap_text("Done", "No tabs in this space", absent=("Cofold Fixture",))
 
+    tap_text("History", "Cofold", scroll=True)
+    wait_ui("History", "Cofold Fixture", description="Search history", absent=("Cofold Second",))
+    run("shell", "input", "keyevent", "KEYCODE_BACK")
     tap_text("Search or enter address", "Cofold")
     research_url = args.url + "?space=research"
     type_address(research_url)
@@ -243,6 +246,12 @@ def main():
     run("shell", "input", "text", "research")
     tap_text(f"Research · {origin}", field=True, absent=(f"Today · {origin}",))
     wait_ui("button-used", absent=("fixture-ready",))
+
+    tap_description("Menu")
+    tap_description("Home", scroll=True)
+    tap_text("History", "Cofold", scroll=True)
+    tap_text("Cofold Second", "History", description="Search history")
+    wait_ui("Cofold Second", "Back to fixture")
 
     tap_description("Menu")
     tap_text("Settings", scroll=True)
