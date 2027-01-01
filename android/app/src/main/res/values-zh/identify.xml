@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="default_search_engine">默认搜索引擎</string>
+    <string name="lookup_search_engine">识物后搜索</string>
+    <string name="follow_search_engine">跟随默认引擎</string>
+    <string name="engine_bing">必应</string>
+    <string name="engine_baidu">百度</string>
+    <string name="identify">识物</string>
+    <string name="identify_hint">把要识别的物品放在画面中央。浏览网页时，也可以直接长按图片。</string>
+    <string name="identify_local">识别在本机完成，图片不会上传。</string>
+    <string name="identify_camera">拍照识物</string>
+    <string name="identify_gallery">从相册选择</string>
+    <string name="identifying">正在本机识别…</string>
+    <string name="identify_matches">可能是</string>
+    <string name="identify_search">点选名称，用 %1$s 搜索。只发送名称，不上传图片。</string>
+    <string name="identify_retry">换张图片</string>
+    <string name="identify_uncertain">暂时没认出来，试试靠近一点，只拍一件物品。</string>
+    <string name="identify_failed">无法识别这张图片，请换一张试试。</string>
+    <string name="identify_permission">未开启相机权限，仍可从相册选择图片。</string>
+    <string name="identify_unavailable">无法打开应用，请尝试其他选图方式。</string>
+</resources>

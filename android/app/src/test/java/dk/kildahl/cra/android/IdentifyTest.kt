@@ -5,6 +5,7 @@ import java.util.zip.ZipFile
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class IdentifyTest {
     @Test
@@ -41,5 +42,17 @@ class IdentifyTest {
             model.getInputStream(model.getEntry("labels_without_background.txt")).bufferedReader().readLines()
         }
         assertEquals(labels, File(source, "res/raw/object_labels.txt").readLines())
+    }
+
+    @Test
+    fun chineseLabelsMatchTheEnglishClassOrder() {
+        val labels = File("src/main/res/raw/object_labels.txt").readLines()
+        val chinese = File("src/main/res/raw-zh/object_labels.txt").readLines()
+        assertEquals(labels.size, chinese.size)
+        assertTrue(chinese.none { it.isBlank() })
+        for ((name, translated) in mapOf("goldfish" to "金鱼", "analog clock" to "指针钟",
+            "wall clock" to "挂钟", "banana" to "香蕉", "toilet tissue" to "卫生纸")) {
+            assertEquals(translated, chinese[labels.indexOf(name)])
+        }
     }
 }
