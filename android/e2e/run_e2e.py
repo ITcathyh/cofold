@@ -182,6 +182,13 @@ def check_identification(url):
     wait_ui("Identify fixture", absent=("Cofold Second",))
 
 
+def check_external_links(url):
+    tap_description("Edit address")
+    type_address(urljoin(url, "external.html"))
+    tap_text("Open with web fallback", "External links")
+    wait_ui("Cofold Second", "Back to fixture")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--url", required=True)
@@ -286,6 +293,7 @@ def main():
 
     check_location(urlsplit(args.url).port or 80)
     check_identification(args.url)
+    check_external_links(args.url)
     print("ANDROID_E2E_PASS")
 
 

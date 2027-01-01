@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<head><meta name="viewport" content="width=device-width,initial-scale=1"><title>External links</title></head>
+<body>
+<h1>External links</h1>
+<iframe hidden src="cofold-missing://frame"></iframe>
+<a id="fallback">Open with web fallback</a>
+<script>
+const fallback = encodeURIComponent(new URL("second.html", location.href).href);
+document.getElementById("fallback").href =
+    "intent://item#Intent;scheme=cofold-missing;S.browser_fallback_url=" + fallback + ";end";
+window.onload = () => { location.href = "cofold-missing://automatic"; };
+</script>
+</body>
+</html>

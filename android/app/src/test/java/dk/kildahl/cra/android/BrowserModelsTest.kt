@@ -14,6 +14,52 @@ private class BrowserStoreTestContext(private val root: File) : ContextWrapper(n
 
 class BrowserModelsTest {
     @Test
+    fun pagesCannotLaunchAppsWithoutATapInTheActiveMainFrame() {
+        for (scheme in listOf("example", "intent", "tel", "mailto")) {
+            assertEquals(LinkAction.Ignore, webLinkAction(scheme, mainFrame = false, gesture = false, active = true))
+            assertEquals(LinkAction.Ignore, webLinkAction(scheme, mainFrame = false, gesture = true, active = true))
+            assertEquals(LinkAction.Ignore, webLinkAction(scheme, mainFrame = true, gesture = false, active = true))
+            assertEquals(LinkAction.Ignore, webLinkAction(scheme, mainFrame = true, gesture = true, active = false))
+            assertEquals(LinkAction.OpenExternal, webLinkAction(scheme, mainFrame = true, gesture = true, active = true))
+        }
+    }
+
+    @Test
+    fun webViewLinksStayInThePageEvenWithoutATap() {
+        for (scheme in listOf(null, "http", "HTTPS", "about", "data", "blob", "javascript")) {
+            assertEquals(LinkAction.Load, webLinkAction(scheme, mainFrame = false, gesture = false, active = true), scheme)
+            assertEquals(LinkAction.Load, webLinkAction(scheme, mainFrame = true, gesture = true, active = true), scheme)
+        }
+    }
+
+    @Test
+    fun pagesCannotHandLocalResourcesToAnotherApp() {
+        for (scheme in listOf("file", "content", "android.resource")) {
+            assertEquals(LinkAction.Ignore, webLinkAction(scheme, mainFrame = true, gesture = true, active = true), scheme)
+        }
+    }
+
+    @Test
+    fun anIntentCannotWrapAPageOrLocalResourceForAnotherApp() {
+        for (scheme in listOf(null, "intent", "file", "content", "android.resource", "about", "blob", "data", "javascript")) {
+            assertFalse(appTargetAllowed(scheme), scheme)
+        }
+        assertTrue(appTargetAllowed("tel"))
+        assertTrue(appTargetAllowed("example"))
+    }
+
+    @Test
+    fun missingAppsCanFallBackOnlyToAWebAddress() {
+        for (url in listOf("https://example.org/item?x=1#part", "http://127.0.0.1:8080/test")) {
+            assertEquals(url, webFallback(url))
+        }
+        for (url in listOf(null, "https://", "https:missing", "//example.org", "intent://item", "javascript:alert(1)",
+            "file:///private", "content://private", "data:text/plain,test")) {
+            assertEquals(null, webFallback(url), url)
+        }
+    }
+
+    @Test
     fun addressWithSchemeStaysAUrl() {
         assertEquals("https://example.com/docs", BrowserSearch.destination("https://example.com/docs"))
     }

@@ -672,9 +672,12 @@ class MainActivity : Activity() {
         view.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 if (!isOpen()) return true
-                val url = request.url.toString()
-                if (url.startsWith("http://") || url.startsWith("https://")) return false
-                openExternal(url)
+                val url = request.url
+                when (webLinkAction(url.scheme, request.isForMainFrame, request.hasGesture(), view === currentWebView)) {
+                    LinkAction.Load -> return false
+                    LinkAction.Ignore -> return true
+                    LinkAction.OpenExternal -> openExternal(url.toString(), view)
+                }
                 return true
             }
 
@@ -853,9 +856,18 @@ class MainActivity : Activity() {
         return view
     }
 
-    private fun openExternal(url: String) {
-        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-            .onFailure { Toast.makeText(this, getString(R.string.open_failed), Toast.LENGTH_SHORT).show() }
+    private fun openExternal(url: String, view: WebView? = null) {
+        val target = runCatching { Intent.parseUri(url, Intent.URI_INTENT_SCHEME) }.getOrNull()
+        val data = target?.data?.normalizeScheme()
+        // Never forward actions, components, flags or extras supplied by a web page.
+        if (data != null && appTargetAllowed(data.scheme)) {
+            val intent = Intent(Intent.ACTION_VIEW, data).addCategory(Intent.CATEGORY_BROWSABLE)
+                .setPackage(target.`package`)
+            if (runCatching { startActivity(intent) }.isSuccess) return
+        }
+        val fallback = webFallback(target?.getStringExtra("browser_fallback_url"))
+        if (fallback != null && view != null) view.loadUrl(fallback)
+        else Toast.makeText(this, R.string.open_failed, Toast.LENGTH_SHORT).show()
     }
 
     @Suppress("DEPRECATION")
