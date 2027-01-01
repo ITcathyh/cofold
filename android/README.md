@@ -14,6 +14,25 @@ This module is the Android product surface for Cofold. It is a native Android ho
 
 The Android engine is intentionally the platform WebView. The Mac app's Chromium framework is tied to AppKit and cannot be linked into an Android APK. CraCore's mobile decisions are the behavioral reference, while Android's host, persistence and WebView lifecycle live in this module.
 
+## Search and identify objects
+
+Under **Menu → Settings**, choose the default search engine for the address bar.
+DuckDuckGo remains the default until you choose Google, Bing or Baidu. **Search
+after identification** follows this choice unless you select another engine.
+
+Tap the scan icon in the search field to take a picture or choose a local image.
+On a web page, press and hold an image to use its visible area. Center the object
+in the picture. The preview shows the square that Cofold used. Tap a possible
+match to search for that name in a new tab in the current space and browsing
+mode. Closing the sheet leaves the original page open.
+
+Cofold runs [EfficientNet-Lite0](https://ai.google.dev/edge/mediapipe/solutions/vision/image_classifier)
+on the device. Its 1,000 categories cover common objects, plants and animals.
+It can miss a match or misidentify an object. Cofold does not upload the image
+or its URL. Only a name you tap becomes a web search. The bundled model and
+English labels are from MediaPipe under the Apache 2.0 license. The
+[source and license](app/src/main/assets/NOTICE.txt) ship in the APK.
+
 ## Build on the 49 development machine
 
 The repository is kept in `/data00/home/huangyuhang.edu/cra-android-20261230124431` on the `bdev-he` host (`10.37.33.49`). Build there with the JDK 17 toolchain already installed on that machine.
@@ -34,8 +53,9 @@ installs the APK, clears Cofold data on the selected device and starts a local
 fixture server. Set `CRA_ANDROID_DEVICE` to the emulator serial and
 `CRA_ANDROID_APK` to test an APK from another build directory. The script checks
 incoming links, switching spaces, private tabs, close and undo, reading mode,
-saved pages, history, a real download, back navigation, the export picker and
-denying or cancelling a location request.
+saved pages, history, a real download, back navigation, the export picker,
+denying or cancelling a location request, engine selection and identifying a
+linked image with the bundled model.
 
 To verify a successful approximate location fix, use a fresh Android 15
 emulator with `ANDROID_SERIAL` set to that emulator. The following commands

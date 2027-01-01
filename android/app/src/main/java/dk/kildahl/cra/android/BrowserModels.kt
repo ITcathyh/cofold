@@ -3,8 +3,6 @@ package dk.kildahl.cra.android
 import android.content.Context
 import java.io.File
 import java.net.URI
-import java.net.URLEncoder
-import java.nio.charset.StandardCharsets
 import java.util.UUID
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
@@ -65,9 +63,8 @@ data class ReadingListEntry(
 
 object BrowserSearch {
     const val homeUrl = "about:cofold"
-    private const val searchUrl = "https://duckduckgo.com/?q="
 
-    fun destination(input: String): String {
+    fun destination(input: String, engine: SearchEngine = SearchEngine.DuckDuckGo): String {
         val value = input.trim()
         if (value.isEmpty()) return homeUrl
         if (value == homeUrl || value.startsWith("about:")) return value
@@ -85,7 +82,7 @@ object BrowserSearch {
         val looksLikeHost = parsed?.host?.contains('.') == true ||
             parsed?.host?.equals("localhost", ignoreCase = true) == true
         return if (looksLikeHost && !value.contains(' ')) withScheme
-        else searchUrl + URLEncoder.encode(value, StandardCharsets.UTF_8.toString())
+        else engine.search(value)
     }
 
     fun display(url: String): String {

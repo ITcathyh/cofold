@@ -262,7 +262,10 @@ internal fun MainActivity.showSearch(newTab: Boolean = false): Unit = with(ui) {
         addView(row().apply {
             background = rounded(surface, 28, accent, 2)
             setPadding(dp(4), 0, dp(6), 0)
-            addView(icon(R.drawable.ic_search, null, 20, muted), lp(38, 48))
+            addView(icon(R.drawable.ic_identify, getString(R.string.identify), 22, accent) {
+                dialog.dismiss()
+                showIdentify()
+            }, lp(48, 48))
             addView(address, lp(0, 52, 1f))
             addView(clear, lp(42, 48))
             addView(icon(R.drawable.ic_arrow, getString(R.string.go), 22, Color.WHITE) { submit() }.apply {

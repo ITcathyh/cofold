@@ -156,6 +156,32 @@ def check_location(port):
         run("reverse", "--remove", f"tcp:{local_port}")
 
 
+def check_identification(url):
+    tap_description("Menu")
+    tap_text("Settings", scroll=True)
+    tap_text("Default search engine", "DuckDuckGo", "Use default")
+    tap_text("Bing")
+    tap_text("Search after identification", "Bing")
+    tap_text("Google")
+    tap_description("Close", "Bing", "Google")
+    tap_description("Edit address")
+    tap_description("Identify an object", field=True)
+    tap_description("Close", "Take a photo", "Choose an image")
+
+    tap_description("Edit address")
+    type_address(urljoin(url, "identify.html"))
+    root = wait_ui("Identify fixture", "Image ready")
+    image = nodes(root, text="Sample object") or nodes(root, description="Sample object")
+    if not image:
+        raise AssertionError("linked image missing")
+    left, top, right, bottom = bounds(image[0])
+    x, y = str((left + right) // 2), str((top + bottom) // 2)
+    run("shell", "input", "swipe", x, y, x, y, "900")
+    tap_text("Try another image", "analog clock", "Tap a name to search with Google. Only the name is sent.")
+    tap_description("Close", "Choose an image")
+    wait_ui("Identify fixture", absent=("Cofold Second",))
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--url", required=True)
@@ -259,6 +285,7 @@ def main():
     run("shell", "input", "keyevent", "KEYCODE_BACK")
 
     check_location(urlsplit(args.url).port or 80)
+    check_identification(args.url)
     print("ANDROID_E2E_PASS")
 
 

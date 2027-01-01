@@ -26,12 +26,14 @@ internal fun MainActivity.buildHomeSurface(): View = with(ui) {
         addView(row().apply {
             background = rounded(surface, 32, 0x10493C87)
             elevation = dp(6).toFloat()
-            setPadding(dp(19), 0, dp(19), 0)
+            setPadding(dp(19), 0, dp(7), 0)
             addView(icon(R.drawable.ic_search, null, 24, accent), lp(24, 24))
             addView(text(getString(R.string.search_or_enter_address), 16, muted).single(), lp(0, -2, 1f).apply {
                 marginStart = dp(13)
             })
-            addView(icon(R.drawable.ic_arrow, null, 21, muted).apply { alpha = .66f }, lp(21, 21))
+            addView(icon(R.drawable.ic_identify, getString(R.string.identify), 25, accent) {
+                showIdentify()
+            }, lp(48, 48))
             homeAction(32) { showSearch() }
         }, lp(-1, 62).apply { setMargins(dp(inset + 21), -dp(34), dp(inset + 21), 0) })
         if (isPrivate) {

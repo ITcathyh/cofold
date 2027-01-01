@@ -5,6 +5,14 @@ import android.content.Context
 class AppPreferences(context: Context) {
     private val values = context.getSharedPreferences("cofold-settings", Context.MODE_PRIVATE)
 
+    var searchEngine: SearchEngine
+        get() = SearchEngine.saved(values.getString("searchEngine", null)) ?: SearchEngine.DuckDuckGo
+        set(value) = values.edit().putString("searchEngine", value.name).apply()
+
+    var lookupEngine: SearchEngine?
+        get() = SearchEngine.saved(values.getString("lookupEngine", null))
+        set(value) = values.edit().putString("lookupEngine", value?.name).apply()
+
     var darkAppearance: Boolean
         get() = values.getBoolean("darkAppearance", false)
         set(value) = values.edit().putBoolean("darkAppearance", value).apply()

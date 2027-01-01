@@ -48,6 +48,8 @@ class MainActivity : Activity() {
         const val privateUnlockRequestCode = 2006
         const val disableLockRequestCode = 2007
         const val locationRequestCode = 2008
+        const val photoRequestCode = 2009
+        const val photoPermissionCode = 2010
     }
 
     internal lateinit var store: BrowserStore
@@ -87,6 +89,8 @@ class MainActivity : Activity() {
     private var privateUnlockDialog: AlertDialog? = null
     private var pendingFilePicker: android.webkit.ValueCallback<Array<Uri>>? = null
     private var pendingWebPermission: android.webkit.PermissionRequest? = null
+    private var photoTab: String? = null
+    private var afterUnlock: (() -> Unit)? = null
     private var pendingLocation: ((Boolean) -> Unit)? = null
     private var mobileUserAgent = ""
     private val desktopUserAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131 Safari/537.36"
@@ -95,6 +99,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         store = BrowserStore(this)
         preferences = AppPreferences(this)
+        photoTab = savedInstanceState?.getString("photoTab")
         ui = BrowserUi(this, preferences.darkAppearance)
         root = FrameLayout(this)
         stack = ui.column()
@@ -128,12 +133,15 @@ class MainActivity : Activity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("home", onHome || isPrivate)
+        if (!isPrivate) outState.putString("photoTab", photoTab)
         super.onSaveInstanceState(outState)
     }
 
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
         intent?.let(::launchUrl)?.let { url ->
+            photoTab = null
+            afterUnlock = null
             ui.activeSheet?.dismiss()
             dismissNotice()
             privateUnlockDialog?.dismiss()
@@ -148,9 +156,43 @@ class MainActivity : Activity() {
         refreshSurfaces()
     }
 
+    internal fun takePhoto() {
+        if (checkSelfPermission(android.Manifest.permission.CAMERA) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            photoTab = store.selectedId
+            requestPermissions(arrayOf(android.Manifest.permission.CAMERA), photoPermissionCode)
+        } else pickPhoto(Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE))
+    }
+
+    internal fun pickPhoto(intent: Intent) {
+        photoTab = store.selectedId
+        runCatching { startActivityForResult(intent, photoRequestCode) }.onFailure {
+            photoTab = null
+            showIdentify(R.string.identify_unavailable)
+        }
+    }
+
+    private fun resumePhoto(action: () -> Unit) {
+        val tab = photoTab ?: return
+        photoTab = null
+        if (tab != store.selectedId) return
+        if (locked()) afterUnlock = action else action()
+    }
+
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == filePickerRequestCode) {
+        if (requestCode == photoRequestCode) {
+            resumePhoto {
+                if (resultCode == RESULT_OK) {
+                    val uri = data?.data
+                    @Suppress("DEPRECATION")
+                    val photo = if (Build.VERSION.SDK_INT >= 33) data?.getParcelableExtra("data", Bitmap::class.java)
+                        else data?.getParcelableExtra<Bitmap>("data")
+                    identify {
+                        photo ?: ObjectClassifier.readPhoto(applicationContext, requireNotNull(uri))
+                    }
+                }
+            }
+        } else if (requestCode == filePickerRequestCode) {
             val result = if (resultCode == RESULT_OK && data?.data != null) arrayOf(data.data!!) else null
             pendingFilePicker?.onReceiveValue(result)
             pendingFilePicker = null
@@ -188,13 +230,21 @@ class MainActivity : Activity() {
             if (resultCode == RESULT_OK) {
                 privateTabsUnlocked = true
                 refreshSurfaces()
+                val action = afterUnlock
+                afterUnlock = null
+                action?.invoke()
             } else if (isPrivate) switchPrivacy()
         }
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == locationRequestCode) {
+        if (requestCode == photoPermissionCode) {
+            resumePhoto {
+                if (grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED) takePhoto()
+                else showIdentify(R.string.identify_permission)
+            }
+        } else if (requestCode == locationRequestCode) {
             val finish = pendingLocation
             pendingLocation = null
             // Android can grant approximate location while denying precise location.
@@ -399,7 +449,7 @@ class MainActivity : Activity() {
 
     internal fun navigate(input: String, newTab: Boolean) {
         dismissNotice()
-        val url = BrowserSearch.destination(input)
+        val url = BrowserSearch.destination(input, preferences.searchEngine)
         if (url.startsWith("about:")) return goHome()
         if (!url.startsWith("http://") && !url.startsWith("https://")) return openExternal(url)
         val selected = store.selected ?: return
@@ -453,6 +503,7 @@ class MainActivity : Activity() {
     }
 
     internal fun switchPrivacy() {
+        afterUnlock = null
         dismissNotice()
         store.switchPrivacy()
         goHome()
@@ -598,6 +649,7 @@ class MainActivity : Activity() {
     private fun createWebView(tab: BrowserTab): WebView {
         val view = WebView(this)
         view.tag = tab.id
+        enableImageLookup(view)
         fun isOpen() = webViews[tab.id] === view && tab.id != pendingClose
         view.setBackgroundColor(Color.WHITE)
         view.settings.apply {

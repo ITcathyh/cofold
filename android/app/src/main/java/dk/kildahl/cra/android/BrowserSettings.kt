@@ -2,6 +2,7 @@ package dk.kildahl.cra.android
 
 import android.app.AlertDialog
 import android.app.Dialog
+import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.webkit.CookieManager
 import android.widget.ScrollView
@@ -65,6 +66,51 @@ internal fun MainActivity.showPageSecurity() {
 internal fun MainActivity.showSettings() = with(ui) {
     lateinit var dialog: Dialog
     val content = column()
+    fun engineSetting(title: Int, followDefault: Boolean) {
+        fun current() = if (followDefault) preferences.lookupEngine else preferences.searchEngine
+        fun name(engine: SearchEngine?) = getString(engine?.label ?: R.string.follow_search_engine)
+        val choices = column().apply { visibility = View.GONE }
+        val value = text(name(current()), 14, accent)
+        val arrow = icon(R.drawable.ic_down, null, 18, muted)
+        val header = row().apply {
+            minimumHeight = dp(56)
+            setPadding(dp(14), dp(6), dp(14), dp(6))
+            addView(text(getString(title), 16), lp(0, -2, 1f))
+            addView(value, lp(-2).apply { marginStart = dp(8) })
+            addView(arrow, lp(24, 24).apply { marginStart = dp(6) })
+            isFocusable = true
+        }
+        fun expand(open: Boolean) {
+            choices.visibility = if (open) View.VISIBLE else View.GONE
+            arrow.rotation = if (open) 180f else 0f
+            if (!open) return
+            choices.removeAllViews()
+            val engines = if (followDefault) listOf(null) + SearchEngine.entries else SearchEngine.entries
+            for (engine in engines) {
+                val selected = current() == engine
+                choices.addView(row().apply {
+                    setPadding(dp(16), dp(6), dp(16), dp(6))
+                    minimumHeight = dp(48)
+                    isFocusable = true
+                    isSelected = selected
+                    if (selected) background = rounded(tint, 16)
+                    addView(text(name(engine), 15, if (selected) accent else ink), lp(0, -2, 1f))
+                    if (selected) addView(icon(R.drawable.ic_check, null, 20, accent), lp(24, 24))
+                    setOnClickListener {
+                        if (engine == null || followDefault) preferences.lookupEngine = engine
+                        else preferences.searchEngine = engine
+                        value.text = name(engine)
+                        expand(false)
+                    }
+                })
+            }
+        }
+        header.setOnClickListener { expand(choices.visibility != View.VISIBLE) }
+        content.addView(header)
+        content.addView(choices)
+    }
+    engineSetting(R.string.default_search_engine, false)
+    engineSetting(R.string.lookup_search_engine, true)
     fun setting(label: Int, value: Boolean, change: (Boolean) -> Unit) {
         content.addView(Switch(context).apply {
             text = getString(label)

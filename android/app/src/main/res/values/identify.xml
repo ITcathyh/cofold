@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="default_search_engine">Default search engine</string>
+    <string name="lookup_search_engine">Search after identification</string>
+    <string name="follow_search_engine">Use default</string>
+    <string name="engine_duckduckgo" translatable="false">DuckDuckGo</string>
+    <string name="engine_google" translatable="false">Google</string>
+    <string name="engine_bing">Bing</string>
+    <string name="engine_baidu">Baidu</string>
+    <string name="identify">Identify an object</string>
+    <string name="identify_hint">Center one object in the photo, or press and hold an image on a webpage.</string>
+    <string name="identify_local">Cofold identifies objects on this device. Your image stays here.</string>
+    <string name="identify_camera">Take a photo</string>
+    <string name="identify_gallery">Choose an image</string>
+    <string name="identifying">Identifying on this device…</string>
+    <string name="identify_matches">Possible matches</string>
+    <string name="identify_search">Tap a name to search with %1$s. Only the name is sent.</string>
+    <string name="identify_retry">Try another image</string>
+    <string name="identify_uncertain">No clear match. Try a closer view of one object.</string>
+    <string name="identify_failed">Couldn’t identify this image. Try another photo.</string>
+    <string name="identify_permission">Camera access is off. You can still choose an image.</string>
+    <string name="identify_unavailable">Couldn’t open this app. Try another image source.</string>
+</resources>
