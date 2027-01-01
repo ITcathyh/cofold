@@ -38,6 +38,7 @@
     <string name="no_matches">No matching pages</string>
     <string name="forward">Forward</string>
     <string name="reload">Reload</string>
+    <string name="stop_loading">Stop loading</string>
     <string name="copy_link">Copy link</string>
     <string name="today">Today</string>
     <string name="search">Search</string>

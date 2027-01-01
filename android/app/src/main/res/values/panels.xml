@@ -20,4 +20,9 @@
     <string name="panels_empty_reading">Choose Read later in the page menu to save an article.</string>
     <string name="panels_empty_history">Pages you visit in regular tabs will appear here.</string>
     <string name="panels_empty_archive">Regular tabs you close will appear here.</string>
+    <string name="panels_clear_search">Clear search</string>
+    <string name="panels_clear_all">Clear all</string>
+    <string name="panels_appearance">Appearance</string>
+    <string name="panels_browsing_privacy">Browsing and privacy</string>
+    <string name="panels_data">Browsing data</string>
 </resources>

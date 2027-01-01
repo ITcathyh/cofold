@@ -1,14 +1,14 @@
 package dk.kildahl.cra.android
 
 import android.app.Dialog
-import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
-import android.graphics.drawable.RippleDrawable
 import android.text.Editable
+import android.text.InputType
 import android.text.TextUtils
 import android.text.TextWatcher
 import android.util.TypedValue
@@ -38,6 +38,18 @@ internal fun List<BrowserTab>.pinnedFirst(): List<BrowserTab> {
     return filterNotTo(ordered) { it.pinned }
 }
 
+internal fun List<BrowserTab>.overviewAnchor(selectedId: String?, columns: Int, visibleRows: Int): Int {
+    if (selectedId == null) return 0
+    val row = indexOfFirst { it.id == selectedId }.coerceAtLeast(0) / columns
+    return (row - visibleRows / 2).coerceAtLeast(0) * columns
+}
+
+internal fun List<BrowserTab>.matchingTabs(term: String): List<BrowserTab> =
+    if (term.isEmpty()) this else matchingEntries(term)
+
+internal fun BrowserTab.swipedAway(dx: Float, dy: Float, width: Int) =
+    !incognito && abs(dx) > width / 2f && abs(dx) > abs(dy)
+
 internal class TabOverview(private val host: MainActivity) : LinearLayout(host) {
     private val ui get() = host.ui
     private val keyboard = host.getSystemService(InputMethodManager::class.java)
@@ -47,13 +59,18 @@ internal class TabOverview(private val host: MainActivity) : LinearLayout(host) 
     private lateinit var header: LinearLayout
     private lateinit var footer: LinearLayout
     private lateinit var count: TextView
+    private lateinit var spaces: LinearLayout
     private lateinit var chips: HorizontalScrollView
+    private var revealSpace = false
+    private lateinit var matches: TextView
+    private lateinit var clear: View
     private lateinit var searchBar: LinearLayout
     private lateinit var query: EditText
-    private lateinit var grid: GridView
+    private lateinit var grid: TabGrid
     private lateinit var empty: LinearLayout
     private lateinit var cards: Cards
     private var tabs = emptyList<BrowserTab>()
+    private val numbers = java.text.NumberFormat.getIntegerInstance()
 
     init {
         orientation = VERTICAL
@@ -66,43 +83,58 @@ internal class TabOverview(private val host: MainActivity) : LinearLayout(host) 
         removeAllViews()
         setBackgroundColor(rail)
         val title = host.getString(if (privateMode) R.string.private_tabs else R.string.tabs)
-        count = text("", 15, muted)
+        count = text("", 14, muted, true).apply {
+            gravity = Gravity.CENTER
+            background = rounded(surface, 14)
+            minWidth = dp(29)
+            setPadding(dp(8), 0, dp(8), 0)
+        }
         val heading = row().apply {
-            gravity = Gravity.CENTER_VERTICAL
-            addView(text(title, 28, bold = true).apply {
+            addView(text(title, if (privateMode) 23 else 28, bold = true).apply {
                 letterSpacing = -0.03f
                 maxLines = 1
-                if (resources.configuration.screenWidthDp < 365 || privateMode) textSize = 23f
                 ellipsize = TextUtils.TruncateAt.END
-                maxWidth = dp((resources.configuration.screenWidthDp - 180).coerceIn(138, 275))
             }, lp(-2))
-            addView(count, lp(-2).apply { marginStart = dp(9) })
+            addView(count, lp(-2, 28).apply { marginStart = dp(9) })
         }
-        val regular = host.getString(R.string.regular_tabs)
         header = row().apply {
-            setPadding(dp(22), dp(8), dp(13), dp(6))
+            setPadding(dp(20), dp(6), dp(12), dp(4))
             addView(heading, lp(0, -2, 1f))
             addView(icon(R.drawable.ic_search, host.getString(R.string.search_tabs)) {
-                if (!consumeBack()) {
-                    searchBar.visibility = VISIBLE
-                    query.requestFocus()
-                    query.post { keyboard?.showSoftInput(query, InputMethodManager.SHOW_IMPLICIT) }
-                }
+                header.visibility = GONE
+                searchBar.visibility = VISIBLE
+                query.requestFocus()
+                query.post { if (query.hasFocus()) keyboard?.showSoftInput(query, InputMethodManager.SHOW_IMPLICIT) }
             }, lp(48, 48))
-            val toggle = if (privateMode) icon(R.drawable.ic_tabs, regular, 23) { host.switchPrivacy() }
+            val toggle = if (privateMode) icon(R.drawable.ic_tabs, host.getString(R.string.regular_tabs)) { host.switchPrivacy() }
                 else icon(R.drawable.ic_private, host.getString(R.string.private_tabs), 25) { host.switchPrivacy() }
             addView(toggle, lp(48, 48))
         }
         addView(header, lp())
-        chips = HorizontalScrollView(host).apply {
-            isHorizontalScrollBarEnabled = false
-            visibility = if (privateMode) GONE else VISIBLE
+        chips = object : HorizontalScrollView(host) {
+            override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+                super.onLayout(changed, left, top, right, bottom)
+                if (!changed && !revealSpace) return
+                val strip = getChildAt(0) as? LinearLayout ?: return
+                val selected = host.store.spaces.indexOfLast { it.id == spaceId }
+                val chip = strip.getChildAt(selected) ?: return
+                scrollTo(chip.left + (chip.width - width) / 2, 0)
+                revealSpace = false
+            }
+        }.apply { isHorizontalScrollBarEnabled = false }
+        spaces = row().apply {
+            setPadding(0, 0, dp(12), dp(8))
+            addView(chips, lp(0, 48, 1f))
+            addView(icon(R.drawable.ic_plus, host.getString(R.string.new_space), 20, accent) {
+                host.createSpace()
+            }.apply { background = InsetDrawable(rounded(surface, 21), dp(5)) }, lp(48, 48))
         }
-        addView(chips, lp(-1, 62))
+        addView(spaces, lp())
         query = field(host.getString(if (privateMode) R.string.search_tabs else R.string.overview_search)).apply {
             background = null
             setPadding(0, 0, 0, 0)
-            imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI or
+            if (privateMode) inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN or
                 EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
@@ -112,29 +144,36 @@ internal class TabOverview(private val host: MainActivity) : LinearLayout(host) 
                 }
             })
         }
+        matches = text("", 13, muted).apply {
+            setPadding(dp(6), 0, 0, 0)
+            accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        clear = icon(R.drawable.ic_close, host.getString(R.string.overview_clear), 18) {
+            query.text.clear()
+            query.requestFocus()
+            keyboard?.showSoftInput(query, InputMethodManager.SHOW_IMPLICIT)
+        }
         searchBar = row().apply {
             visibility = GONE
-            background = rounded(surface, 26, accent, 2)
-            addView(icon(R.drawable.ic_search, null, 19, muted), lp(46, 48))
-            addView(query, lp(0, 48, 1f))
-            addView(icon(R.drawable.ic_close, host.getString(R.string.overview_end_search), 18) {
+            background = rounded(surface, 25)
+            addView(icon(R.drawable.ic_back, host.getString(R.string.overview_end_search)) {
                 consumeBack()
             }, lp(48, 48))
+            addView(query, lp(0, 48, 1f))
+            addView(matches, lp(-2))
+            addView(clear, lp(48, 48))
         }
-        addView(searchBar, lp(-1, 50).apply { setMargins(dp(18), 0, dp(18), dp(13)) })
+        addView(searchBar, lp(-1, 48).apply { setMargins(dp(16), dp(6), dp(16), dp(6)) })
 
         cards = Cards()
-        empty = column().apply { gravity = Gravity.CENTER }
-        grid = object : GridView(host) {
-            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-                numColumns = max(2, (MeasureSpec.getSize(widthMeasureSpec) - dp(21)) / dp(174))
-                super.onMeasure(widthMeasureSpec, heightMeasureSpec)
-            }
-        }.apply {
-            setPadding(dp(17), dp(4), dp(17), dp(18))
-            horizontalSpacing = dp(13)
-            verticalSpacing = dp(17)
-            isVerticalScrollBarEnabled = false
+        empty = column().apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(14), 0, dp(14), 0)
+        }
+        grid = TabGrid().apply {
+            setPadding(dp(15), dp(4), dp(15), dp(14))
+            horizontalSpacing = dp(12)
+            verticalSpacing = dp(14)
             selector = ColorDrawable(Color.TRANSPARENT)
             adapter = cards
             emptyView = empty
@@ -143,35 +182,38 @@ internal class TabOverview(private val host: MainActivity) : LinearLayout(host) 
         addView(empty, lp(-1, 0, 1f))
         footer = row().apply {
             setPadding(dp(12), dp(12), dp(12), dp(7))
-            val left = if (privateMode) icon(R.drawable.ic_tabs, regular, 23) { host.switchPrivacy() }
-                else icon(R.drawable.ic_archive, host.getString(R.string.archive), 23) {
-                    host.showLibrary(R.string.archive)
-                }
-            addView(left, lp(60, 48))
+            val left = if (privateMode) View(host) else icon(R.drawable.ic_archive, host.getString(R.string.archive), 23) {
+                host.showLibrary(R.string.archive)
+            }
+            addView(left, lp(52, 48))
             addView(View(host), lp(0, 0, 1f))
             val label = host.getString(if (privateMode) R.string.new_private_tab else R.string.new_tab)
-            addView(primary(label) { host.showSearch(newTab = true) }.apply {
-                minWidth = dp(154)
-                maxWidth = dp((resources.configuration.screenWidthDp - 144).coerceIn(136, 200))
-                setAutoSizeTextTypeUniformWithConfiguration(12, 16, 1, TypedValue.COMPLEX_UNIT_SP)
-            }, lp(-2, 48))
+            val width = (resources.configuration.screenWidthDp - 144).coerceIn(100, if (privateMode) 188 else 156)
+            addView(primary(label) { host.showSearch(newTab = true) }, lp(width, 48))
             addView(View(host), lp(0, 0, 1f))
             addView(button(host.getString(R.string.done)) {
                 if (!consumeBack()) host.hideTabs()
             }.apply {
                 setPadding(0, 0, 0, 0)
                 setTextColor(accent)
-            }, lp(60, 48))
+                maxLines = 1
+                setAutoSizeTextTypeUniformWithConfiguration(12, 16, 1, TypedValue.COMPLEX_UNIT_SP)
+            }, lp(52, 48))
         }
         addView(footer, lp())
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val height = MeasureSpec.getSize(heightMeasureSpec)
-        val compact = searchBar.visibility == VISIBLE && height < ui.dp(350)
-        header.visibility = if (compact) GONE else VISIBLE
-        chips.visibility = if (compact || privateMode) GONE else VISIBLE
-        footer.visibility = if (compact && height < ui.dp(240)) GONE else VISIBLE
+        val height = MeasureSpec.getSize(heightMeasureSpec) - paddingTop - paddingBottom
+        val searching = searchBar.visibility == VISIBLE
+        header.visibility = if (searching) GONE else VISIBLE
+        spaces.visibility = if (privateMode || searching && height < ui.dp(350)) GONE else VISIBLE
+        footer.visibility = if (searching && height < ui.dp(270)) GONE else VISIBLE
+        if (empty.childCount > 0) {
+            empty.getChildAt(0).visibility = if (height < ui.dp(360)) GONE else VISIBLE
+            val showHint = height >= ui.dp(180) && (footer.visibility == VISIBLE || query.text.isNotBlank())
+            empty.getChildAt(2).visibility = if (showHint) VISIBLE else GONE
+        }
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 
@@ -180,10 +222,9 @@ internal class TabOverview(private val host: MainActivity) : LinearLayout(host) 
         keyboard?.hideSoftInputFromWindow(query.windowToken, 0)
         query.clearFocus()
         searchBar.visibility = GONE
-        if (query.text.isNotEmpty()) {
-            query.text.clear()
-            if (resetCards) filterCards(true)
-        }
+        header.visibility = VISIBLE
+        query.text.clear()
+        if (resetCards) filterCards(true)
         return true
     }
 
@@ -201,7 +242,7 @@ internal class TabOverview(private val host: MainActivity) : LinearLayout(host) 
         if (!privateMode) renderSpaces()
         tabs = host.store.pages(spaceId, privateMode).pinnedFirst()
         if (count.tag != tabs.size) {
-            count.text = java.text.NumberFormat.getIntegerInstance().format(tabs.size)
+            count.text = numbers.format(tabs.size)
             count.tag = tabs.size
         }
         filterCards(changed)
@@ -212,53 +253,48 @@ internal class TabOverview(private val host: MainActivity) : LinearLayout(host) 
     private fun renderSpaces() = with(ui) {
         val pad = dp(if (resources.configuration.screenWidthDp < 360) 11 else 16)
         val state = SpaceStrip(spaceId, pad, host.store.spaces.map { it.id to host.spaceLabel(it) })
-        if (chips.tag != state) {
-            chips.tag = state
-            chips.removeAllViews()
-            chips.addView(buildSpaceStrip(state))
-        }
-        val index = state.labels.indexOfLast { it.first == spaceId }
-        val chip = (chips.getChildAt(0) as LinearLayout).getChildAt(index) ?: return@with
-        chip.post { chips.scrollTo(chip.left + (chip.width - chips.width) / 2, 0) }
+        if (chips.tag == state) return@with
+        chips.tag = state
+        revealSpace = true
+        chips.removeAllViews()
+        chips.addView(buildSpaceStrip(state))
     }
 
     private fun buildSpaceStrip(state: SpaceStrip) = with(ui) {
-        val strip = row().apply { setPadding(dp(18), dp(1), dp(18), dp(13)) }
+        val strip = row().apply { setPadding(dp(16), 0, 0, 0) }
         val inset = dp(5)
         host.store.spaces.forEachIndexed { index, space ->
             val selected = space.id == spaceId
             val color = if (selected) Color.WHITE else ink
-            val symbol = when (index) {
-                0 -> R.drawable.ic_home
-                1 -> R.drawable.ic_work
-                2 -> R.drawable.ic_spark
-                else -> R.drawable.ic_layers
-            }
             val chip = row().apply {
                 isSelected = selected
                 background = InsetDrawable(rounded(if (selected) purple else surface, 22), 0, inset, 0, inset)
                 setPadding(state.padding, 0, state.padding, 0)
-                addView(icon(symbol, null, 16, color), lp(16, 16))
+                addView(icon(spaceIcon(index), null, 16, color), lp(16, 16))
                 addView(text(state.labels[index].second, 14, color, true).apply {
                     maxWidth = dp(116)
                     setSingleLine()
                     ellipsize = TextUtils.TruncateAt.END
                 }, lp(-2).apply { marginStart = dp(6) })
-                setOnClickListener { if (!selected) host.switchSpace(space) }
+                press { if (!selected) host.switchSpace(space) }
             }
             strip.addView(chip, lp(-2, 48).apply { marginEnd = dp(7) })
         }
-        strip.addView(icon(R.drawable.ic_plus, host.getString(R.string.new_space), 20) {
-            host.createSpace()
-        }.apply { background = InsetDrawable(rounded(surface, 22), inset) }, lp(48, 48))
         strip
     }
 
     private fun filterCards(resetScroll: Boolean) = with(ui) {
         val term = query.text.toString().trim()
-        cards.items = if (term.isEmpty()) tabs else tabs.matchingEntries(term)
+        cards.items = tabs.matchingTabs(term)
+        if (resetScroll) grid.revealSelection = true
         cards.notifyDataSetChanged()
-        if (resetScroll) grid.setSelection(0)
+        clear.visibility = if (query.text.isNotEmpty()) VISIBLE else GONE
+        matches.visibility = if (term.isNotEmpty()) VISIBLE else GONE
+        if (term.isNotEmpty()) {
+            val found = numbers.format(cards.count)
+            matches.text = host.getString(R.string.overview_count, found, count.text)
+            matches.contentDescription = host.getString(R.string.overview_results, found, count.text)
+        }
         if (cards.items.isEmpty()) {
             val (symbol, label) = when {
                 term.isNotEmpty() -> R.drawable.ic_search to R.string.overview_no_matches
@@ -267,11 +303,14 @@ internal class TabOverview(private val host: MainActivity) : LinearLayout(host) 
             }
             if (empty.tag == label) return@with
             empty.tag = label
-            val hint = if (term.isEmpty()) R.string.overview_start else R.string.overview_other_words
+            val hint = if (term.isNotEmpty()) host.getString(R.string.overview_other_words)
+                else host.getString(R.string.overview_start, host.getString(if (privateMode) R.string.new_private_tab else R.string.new_tab))
             empty.removeAllViews()
-            empty.addView(icon(symbol, null, 32, muted), lp(48, 48))
-            empty.addView(text(host.getString(label), 17, bold = true), lp(-2))
-            empty.addView(text(host.getString(hint), 14, muted).apply {
+            empty.addView(icon(symbol, null, 31, accent).apply {
+                background = rounded(surface, 24)
+            }, lp(68, 68).apply { bottomMargin = dp(16) })
+            empty.addView(text(host.getString(label), 18, bold = true).apply { gravity = Gravity.CENTER }, lp(-2))
+            empty.addView(text(hint, 14, muted).apply {
                 gravity = Gravity.CENTER
             }, lp(-2).apply { topMargin = dp(8) })
         }
@@ -300,6 +339,37 @@ internal class TabOverview(private val host: MainActivity) : LinearLayout(host) 
         dialog = sheet(title, ScrollView(host).apply { addView(actions) })
     }
 
+    private inner class TabGrid : GridView(host) {
+        var revealSelection = true
+        var cardHeight = 0
+        var compact = false
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val width = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
+            val height = MeasureSpec.getSize(heightMeasureSpec) - paddingTop - paddingBottom
+            val gap = requestedHorizontalSpacing
+            val columns = if (width < ui.dp(284) * resources.configuration.fontScale) 1
+                else max(2, (width + gap) / ui.dp(164))
+            numColumns = columns
+            val cardWidth = (width - (columns - 1) * gap) / columns
+            compact = height < ui.dp(152)
+            cardHeight = if (compact) ui.dp(56) else minOf((cardWidth * 1.3f).toInt(), ui.dp(280), height)
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        }
+
+        override fun handleDataChanged() {
+            super.handleDataChanged()
+            // GridView restores the old scroll position during a data change, after notifyDataSetChanged.
+            if (revealSelection && cards.count > 0) {
+                val available = height - paddingTop - paddingBottom
+                val rows = (available + verticalSpacing) / (cardHeight + verticalSpacing)
+                val selected = host.store.selectedId.takeIf { query.text.isBlank() }
+                setSelection(cards.items.overviewAnchor(selected, numColumns, rows))
+                revealSelection = false
+            }
+        }
+    }
+
     private inner class Cards : BaseAdapter() {
         var items: List<BrowserTab> = emptyList()
         override fun getCount() = items.size
@@ -313,10 +383,16 @@ internal class TabOverview(private val host: MainActivity) : LinearLayout(host) 
         private lateinit var tab: BrowserTab
         private var boundUrl: String? = null
         private var highlighted = false
-        private val badge = ui.text("", 12, Color.WHITE, true)
-        private val pin = ui.icon(R.drawable.ic_pin, null, 17, ui.accent)
+        private val badge = ui.text("", 23, bold = true)
+        private val hills = ImageView(host).apply {
+            setImageResource(R.drawable.overview_hills)
+            scaleType = ImageView.ScaleType.FIT_XY
+        }
+        private val pin = ui.icon(R.drawable.ic_pin, host.getString(R.string.home_pinned), 17, ui.accent)
         private val title = ui.text("", 14, bold = true)
         private val domain = ui.text("", 13, ui.muted)
+        private val wash = ui.rounded(ui.soft, 16).apply { orientation = GradientDrawable.Orientation.TL_BR }
+        private val cover = FrameLayout(host)
         private val placeholder = ui.column()
         private val preview = object : ImageView(host) {
             private val transform = Matrix()
@@ -334,45 +410,41 @@ internal class TabOverview(private val host: MainActivity) : LinearLayout(host) 
         private var downX = 0f
         private var downY = 0f
         private var swiping = false
+        private var longPressed = false
 
         init {
             with(ui) {
                 orientation = VERTICAL
                 clipToOutline = true
-                elevation = dp(2).toFloat()
-                foreground = RippleDrawable(ColorStateList.valueOf(0x21766EB3), null, rounded(Color.WHITE, 21))
+                elevation = dp(1).toFloat()
                 addView(row().apply {
-                    setPadding(dp(12), 0, 0, 0)
-                    badge.gravity = Gravity.CENTER
-                    badge.includeFontPadding = false
-                    addView(badge, lp(18, 18))
-                    addView(pin, lp(18, 18))
-                    title.setSingleLine()
+                    setPadding(dp(13), 0, 0, 0)
+                    addView(pin, lp(17, 17).apply { marginEnd = dp(4) })
+                    title.includeFontPadding = false
+                    title.maxLines = 2
                     title.ellipsize = TextUtils.TruncateAt.END
-                    addView(title, lp(0, -2, 1f).apply { marginStart = dp(6) })
-                    addView(icon(R.drawable.ic_close, host.getString(R.string.close_tab), 18) {
+                    addView(title, lp(0, -2, 1f))
+                    addView(icon(R.drawable.ic_close, host.getString(R.string.close_tab), 18, muted) {
                         host.closeTab(tab)
                     }, lp(48, 48))
-                }, lp(-1, 49))
+                }, lp(-1, 52))
+                badge.gravity = Gravity.CENTER
+                badge.includeFontPadding = false
                 placeholder.gravity = Gravity.CENTER
-                val symbol = if (privateMode) R.drawable.ic_private else R.drawable.ic_globe
-                placeholder.addView(icon(symbol, null, 32, muted), lp(48, 48))
+                placeholder.addView(badge, lp(48, 48))
                 domain.setSingleLine()
                 domain.ellipsize = TextUtils.TruncateAt.MIDDLE
-                placeholder.addView(domain, lp(-2).apply { setMargins(dp(8), 0, dp(8), 0) })
+                placeholder.addView(domain, lp(-2).apply { setMargins(dp(8), dp(7), dp(8), 0) })
                 preview.scaleType = ImageView.ScaleType.MATRIX
-                addView(FrameLayout(host).apply {
-                    background = rounded(soft, 17).apply {
-                        val small = dp(4).toFloat()
-                        val large = dp(17).toFloat()
-                        cornerRadii = floatArrayOf(small, small, small, small, large, large, large, large)
-                    }
-                    clipToOutline = true
-                    addView(placeholder)
-                    addView(preview)
-                }, lp(-1, 0, 1f).apply { setMargins(dp(4), 0, dp(4), dp(4)) })
-                setOnClickListener { host.selectTab(tab) }
+                cover.background = wash
+                cover.clipToOutline = true
+                cover.addView(hills)
+                cover.addView(placeholder)
+                cover.addView(preview)
+                addView(cover, lp(-1, 0, 1f).apply { setMargins(dp(5), 0, dp(5), dp(5)) })
+                press { host.selectTab(tab) }
                 setOnLongClickListener {
+                    longPressed = true
                     showActions(tab, title.text.toString())
                     true
                 }
@@ -380,12 +452,14 @@ internal class TabOverview(private val host: MainActivity) : LinearLayout(host) 
         }
 
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-            val height = (MeasureSpec.getSize(widthMeasureSpec) * 1.38f).toInt().coerceAtMost(ui.dp(280))
-            super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY))
+            cover.visibility = if (grid.compact) GONE else VISIBLE
+            super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(grid.cardHeight, MeasureSpec.EXACTLY))
         }
 
         fun bind(item: BrowserTab) = with(ui) {
             if (::tab.isInitialized && tab.id != item.id) {
+                cancelLongPress()
+                swiping = false
                 animate().cancel()
                 translationX = 0f
                 alpha = 1f
@@ -394,25 +468,29 @@ internal class TabOverview(private val host: MainActivity) : LinearLayout(host) 
             val selected = host.store.selectedId == item.id
             if (background == null || selected != highlighted) {
                 highlighted = selected
-                background = if (selected) rounded(tint, 21, purple, 3) else rounded(surface, 21)
+                background = if (selected) rounded(surface, 21, accent, 2) else rounded(surface, 21)
+                title.setTextColor(if (selected) accent else ink)
+                title.isSelected = selected
             }
-            // GridView may bind the first card again just to measure it. The tab itself is mutable.
+            val bitmap = if (item.incognito) null else host.preview(item)
+            if ((preview.drawable as? BitmapDrawable)?.bitmap !== bitmap) {
+                if (bitmap == null) preview.setImageDrawable(null) else preview.setImageBitmap(bitmap)
+            }
+            placeholder.visibility = if (bitmap == null) VISIBLE else GONE
+            hills.visibility = placeholder.visibility
+            // GridView may rebind the first card for measurement. Tabs are mutable.
             if (boundUrl != item.url) {
                 boundUrl = item.url
                 val site = BrowserSearch.display(item.url)
                 domain.text = site
-                badge.text = site.take(1).uppercase()
-                badge.background = rounded(Color.HSVToColor(floatArrayOf(
-                    Math.floorMod(site.hashCode(), 360).toFloat(), 0.65f, 0.63f,
-                )), 5)
+                styleSiteBadge(badge, site, 16)
+                hills.setColorFilter(badge.currentTextColor)
+                wash.colors = intArrayOf(base, (badge.currentTextColor and 0xffffff) or 0x18000000)
             }
             val name = item.title.takeUnless { it.isBlank() || it == "New tab" } ?: domain.text
             if (title.text != name) title.text = name
-            badge.visibility = if (item.pinned) GONE else VISIBLE
+            domain.visibility = if (domain.text == name) GONE else VISIBLE
             pin.visibility = if (item.pinned) VISIBLE else GONE
-            val bitmap = if (item.incognito) null else host.preview(item)
-            if ((preview.drawable as? BitmapDrawable)?.bitmap !== bitmap) preview.setImageBitmap(bitmap)
-            placeholder.visibility = if (bitmap == null) VISIBLE else GONE
         }
 
         override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -424,12 +502,13 @@ internal class TabOverview(private val host: MainActivity) : LinearLayout(host) 
                     animate().cancel()
                     translationX = 0f
                     alpha = 1f
+                    longPressed = false
                     downX = event.rawX
                     downY = event.rawY
                     swiping = false
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    if (!swiping && abs(dx) > slop && abs(dx) > 2 * abs(dy)) {
+                    if (!longPressed && !swiping && abs(dx) > slop && abs(dx) > 2 * abs(dy)) {
                         swiping = true
                         parent.requestDisallowInterceptTouchEvent(true)
                         val cancel = MotionEvent.obtain(event)
@@ -445,7 +524,7 @@ internal class TabOverview(private val host: MainActivity) : LinearLayout(host) 
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (swiping) {
                     swiping = false
-                    if (event.actionMasked == MotionEvent.ACTION_UP && abs(dx) > ui.dp(86) && abs(dx) > abs(dy)) {
+                    if (event.actionMasked == MotionEvent.ACTION_UP && tab.swipedAway(dx, dy, width)) {
                         translationX = 0f
                         alpha = 1f
                         host.closeTab(tab)

@@ -67,25 +67,29 @@ data class ReadingListEntry(
 object BrowserSearch {
     const val homeUrl = "about:cofold"
 
-    fun destination(input: String, engine: SearchEngine = SearchEngine.DuckDuckGo): String {
+    fun destination(input: String, engine: SearchEngine = SearchEngine.DuckDuckGo): String =
+        addressOrNull(input)?.url ?: engine.search(input.trim())
+
+    internal data class Address(val url: String, val host: String? = null)
+
+    // Preview the same destination as Go without building a search URL on each keystroke.
+    internal fun addressOrNull(input: String): Address? {
         val value = input.trim()
-        if (value.isEmpty()) return homeUrl
-        if (value == homeUrl || value.startsWith("about:")) return value
-        if (value.startsWith("javascript:", ignoreCase = true)) return homeUrl
+        if (value.isEmpty() || value.startsWith("javascript:", ignoreCase = true)) return Address(homeUrl)
+        if (value.startsWith("about:")) return Address(value)
+        if (value.contains(' ')) return null
         // A Chinese keyboard can insert full-width punctuation into an otherwise valid address.
         val address = if (value.contains("://")) value else value.replace('。', '.').replace('．', '.')
             .replace('：', ':').replace('／', '/')
+        if ('.' !in address && !address.contains("localhost", ignoreCase = true)) return null
         val withScheme = when {
             address.startsWith("https://", true) -> "https://" + address.substring(8)
             address.startsWith("http://", true) -> "http://" + address.substring(7)
             address.contains("://") -> address
             else -> "https://$address"
         }
-        val parsed = runCatching { URI(withScheme) }.getOrNull()
-        val looksLikeHost = parsed?.host?.contains('.') == true ||
-            parsed?.host?.equals("localhost", ignoreCase = true) == true
-        return if (looksLikeHost && !value.contains(' ')) withScheme
-        else engine.search(value)
+        val host = runCatching { URI(withScheme).host }.getOrNull() ?: return null
+        return if ('.' in host || host.equals("localhost", ignoreCase = true)) Address(withScheme, host) else null
     }
 
     fun display(url: String): String {

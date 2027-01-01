@@ -6,6 +6,7 @@ plugins {
 android {
     namespace = "dk.kildahl.cra.android"
     compileSdk = 35
+    testOptions.unitTests.isIncludeAndroidResources = true
 
     defaultConfig {
         applicationId = "dk.kildahl.cra.android"
@@ -40,5 +41,6 @@ dependencies {
     implementation("androidx.exifinterface:exifinterface:1.4.2")
     implementation("com.google.ai.edge.litert:litert:1.4.1")
     testImplementation(kotlin("test"))
+    testImplementation("org.robolectric:robolectric:4.14.1")
     testImplementation("org.json:json:20240303")
 }

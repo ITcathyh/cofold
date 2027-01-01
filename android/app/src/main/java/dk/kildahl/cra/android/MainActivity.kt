@@ -22,6 +22,7 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityManager
 import android.view.inputmethod.InputMethodManager
 import android.webkit.CookieManager
 import android.webkit.DownloadListener
@@ -338,18 +339,17 @@ class MainActivity : Activity() {
             pageLayout = layout
             stack.removeAllViews()
             toolbar = BrowserChrome(this)
-            if (!bottom) {
-                stack.addView(toolbar)
-                stack.addView(loadingProgress, ui.lp(-1, 2))
-            }
+            if (!bottom) stack.addView(toolbar)
             if (readerEnabled) {
                 currentWebView?.let { reader.updateTheme(it, ui.dark) }
                 stack.addView(reader.controls(this), ui.lp(-1, 52))
             }
             stack.addView(if (onHome) buildHomeSurface() else webHost, ui.lp(-1, 0, 1f))
-            if (bottom) {
-                stack.addView(loadingProgress, ui.lp(-1, 2))
-                stack.addView(toolbar)
+            if (bottom) stack.addView(toolbar)
+            if (!onHome) {
+                loadingProgress.layoutParams = FrameLayout.LayoutParams(-1, ui.dp(2),
+                    if (bottom) Gravity.BOTTOM else Gravity.TOP)
+                toolbar.setLoading(loadingProgress.visibility == View.VISIBLE)
             }
         }
         val visibility = if (locked()) View.INVISIBLE else View.VISIBLE
@@ -438,13 +438,33 @@ class MainActivity : Activity() {
             webHost.removeAllViews()
             currentWebView = view
             webHost.addView(view, -1, -1)
+            webHost.addView(loadingProgress)
             view.onResume()
         }
         CookieManager.getInstance().setAcceptCookie(!tab.incognito)
-        loadingProgress.visibility = View.GONE
         refreshSurfaces()
+        updateProgress(view.progress)
         if (view.url != tab.url) view.loadUrl(tab.url)
         toolbar.update(tab.url)
+    }
+
+    private fun updateProgress(progress: Int) {
+        val loading = progress in 1..99
+        loadingProgress.progress = progress
+        loadingProgress.visibility = if (loading) View.VISIBLE else View.GONE
+        toolbar.setLoading(loading)
+    }
+
+    internal fun stopLoading() {
+        val page = currentWebView ?: return
+        page.stopLoading()
+        updateProgress(100)
+        // Before commit, WebView can still be displaying the previous document.
+        val visible = page.url?.takeUnless { it.startsWith("about:") } ?: return
+        if (visible != store.selected?.url) {
+            store.update(page.tag as String, visible, page.title ?: BrowserSearch.display(visible))
+            toolbar.update(visible)
+        }
     }
 
     internal fun navigate(input: String, newTab: Boolean) {
@@ -482,6 +502,8 @@ class MainActivity : Activity() {
         overview = TabOverview(this).also {
             it.setPadding(0, statusInset, 0, 0)
             root.addView(it, -1, -1)
+            it.translationY = ui.dp(if (onHome || preferences.addressBarAtBottom) 18 else -18).toFloat()
+            it.animate().translationY(0f).setDuration(180).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
         }
         appearance()
     }
@@ -601,6 +623,7 @@ class MainActivity : Activity() {
     internal fun showNotice(message: String, undo: (() -> Unit)? = null) = with(ui) {
         if (notice != null) dismissNotice()
         val bar = row().apply {
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             setPadding(dp(17), dp(3), dp(8), dp(3))
             minimumHeight = dp(53)
             background = rounded(0xff292737.toInt(), 17)
@@ -611,11 +634,20 @@ class MainActivity : Activity() {
                 dismissNotice()
             }.apply { setTextColor(0xffd0c2ff.toInt()) }, lp(-2, 48))
         }
-        val params = FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM)
+        val width = if (resources.configuration.screenWidthDp > 560) dp(520) else -1
+        val params = FrameLayout.LayoutParams(width, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
         params.setMargins(dp(16), 0, dp(16), dp(78))
         root.addView(bar, params)
         notice = bar
-        bar.postDelayed(expireNotice, if (undo == null) 2200L else 7000L)
+        bar.translationY = dp(12).toFloat()
+        bar.animate().translationY(0f).setDuration(150).start()
+        var timeout = if (undo == null) 2200 else 7000
+        if (Build.VERSION.SDK_INT >= 29) {
+            val controls = if (undo == null) 0 else AccessibilityManager.FLAG_CONTENT_CONTROLS
+            timeout = getSystemService(AccessibilityManager::class.java).getRecommendedTimeoutMillis(
+                timeout, AccessibilityManager.FLAG_CONTENT_TEXT or controls)
+        }
+        bar.postDelayed(expireNotice, timeout.toLong())
         Unit
     }
 
@@ -757,8 +789,7 @@ class MainActivity : Activity() {
         view.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView, newProgress: Int) {
                 if (view !== currentWebView) return
-                loadingProgress.progress = newProgress
-                loadingProgress.visibility = if (newProgress in 1..99) View.VISIBLE else View.GONE
+                updateProgress(newProgress)
             }
 
             override fun onReceivedTitle(view: WebView, title: String) {

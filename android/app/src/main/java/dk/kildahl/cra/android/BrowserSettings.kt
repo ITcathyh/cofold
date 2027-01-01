@@ -2,23 +2,39 @@ package dk.kildahl.cra.android
 
 import android.app.AlertDialog
 import android.app.Dialog
+import android.content.res.ColorStateList
+import android.graphics.Color
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.webkit.CookieManager
+import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
+
+private fun BrowserUi.choice(label: String, selected: Boolean, image: Int? = null, action: () -> Unit) = row().apply {
+    val color = if (selected) accent else ink
+    minimumHeight = dp(if (image == null) 48 else 56)
+    setPadding(dp(16), dp(8), dp(16), dp(8))
+    isSelected = selected
+    if (selected) setBackgroundColor(tint)
+    if (image != null) addView(icon(image, null, 21, color), lp(24, 24).apply { marginEnd = dp(14) })
+    addView(text(label, 16, color, selected), lp(0, -2, 1f))
+    if (selected) addView(icon(R.drawable.ic_check, null, 20, accent), lp(24, 24).apply { marginStart = dp(8) })
+    press(action)
+}
 
 internal fun MainActivity.showSpaces(moving: BrowserTab? = null) = with(ui) {
     lateinit var dialog: Dialog
     val content = column()
-    store.spaces.forEach { space ->
+    val spaces = panelGroup(content)
+    store.spaces.forEachIndexed { index, space ->
         val selected = space.id == (moving?.spaceId ?: currentSpace.id)
-        content.addView(actionRow(if (selected) R.drawable.ic_check else R.drawable.ic_layers, spaceLabel(space)) {
+        spaces.addView(choice(spaceLabel(space), selected, spaceIcon(index)) {
             dialog.dismiss()
             if (moving == null) switchSpace(space) else moveTab(moving, space)
-        }.apply { if (selected) background = rounded(tint, 16) })
+        })
     }
-    content.addView(actionRow(R.drawable.ic_plus, getString(R.string.new_space)) {
+    panelGroup(content).addView(panelAction(R.drawable.ic_plus, getString(R.string.new_space), accent) {
         dialog.dismiss()
         createSpace(moving)
     })
@@ -39,14 +55,16 @@ internal fun MainActivity.createSpace(moving: BrowserTab? = null) = with(ui) {
         val space = store.createSpace(value)
         if (moving == null) switchSpace(space) else moveTab(moving, space)
     }
-    name.imeOptions = EditorInfo.IME_ACTION_DONE
+    name.imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI
     name.setOnEditorActionListener { _, _, _ -> create(); true }
     val form = row().apply {
-        addView(name, lp(0, 52, 1f))
+        addView(name, lp(0, -2, 1f))
         addView(button(getString(R.string.create), ::create).apply {
-            setTextColor(android.graphics.Color.WHITE)
+            setPadding(dp(18), dp(6), dp(18), dp(6))
+            minHeight = dp(50)
+            setTextColor(Color.WHITE)
             background = rounded(purple, 26)
-        }, lp(84, 52).apply { marginStart = dp(10) })
+        }, lp(-2).apply { marginStart = dp(10) })
     }
     dialog = sheet(getString(R.string.new_space), form, name)
 }
@@ -66,105 +84,120 @@ internal fun MainActivity.showPageSecurity() {
 internal fun MainActivity.showSettings() = with(ui) {
     lateinit var dialog: Dialog
     val content = column()
+    val search = panelGroup(content, R.string.search)
+    var collapse: (() -> Unit)? = null
     fun engineSetting(title: Int, followDefault: Boolean) {
         fun current() = if (followDefault) preferences.lookupEngine else preferences.searchEngine
         fun name(engine: SearchEngine?) = getString(engine?.label ?: R.string.follow_search_engine)
         val choices = column().apply { visibility = View.GONE }
-        val value = text(name(current()), 14, accent)
+        val value = text(name(current()), 14, accent, true)
         val arrow = icon(R.drawable.ic_down, null, 18, muted)
         val header = row().apply {
-            minimumHeight = dp(56)
-            setPadding(dp(14), dp(6), dp(14), dp(6))
-            addView(text(getString(title), 16), lp(0, -2, 1f))
-            addView(value, lp(-2).apply { marginStart = dp(8) })
-            addView(arrow, lp(24, 24).apply { marginStart = dp(6) })
-            isFocusable = true
+            setPadding(dp(16), dp(11), dp(16), dp(11))
+            addView(column().apply {
+                addView(text(getString(title), 16))
+                addView(value, lp().apply { topMargin = dp(3) })
+            }, lp(0, -2, 1f))
+            addView(arrow, lp(24, 24).apply { marginStart = dp(10) })
         }
-        fun expand(open: Boolean) {
-            choices.visibility = if (open) View.VISIBLE else View.GONE
-            arrow.rotation = if (open) 180f else 0f
-            if (!open) return
-            choices.removeAllViews()
+        header.press {
+            val wasOpen = choices.visibility == View.VISIBLE
+            collapse?.invoke()
+            if (wasOpen) return@press
+            choices.visibility = View.VISIBLE
+            arrow.rotation = 180f
+            collapse = {
+                choices.visibility = View.GONE
+                choices.removeAllViews()
+                arrow.rotation = 0f
+                collapse = null
+            }
             val engines = if (followDefault) listOf(null) + SearchEngine.entries else SearchEngine.entries
             for (engine in engines) {
-                val selected = current() == engine
-                choices.addView(row().apply {
-                    setPadding(dp(16), dp(6), dp(16), dp(6))
-                    minimumHeight = dp(48)
-                    isFocusable = true
-                    isSelected = selected
-                    if (selected) background = rounded(tint, 16)
-                    addView(text(name(engine), 15, if (selected) accent else ink), lp(0, -2, 1f))
-                    if (selected) addView(icon(R.drawable.ic_check, null, 20, accent), lp(24, 24))
-                    setOnClickListener {
-                        if (engine == null || followDefault) preferences.lookupEngine = engine
-                        else preferences.searchEngine = engine
-                        value.text = name(engine)
-                        expand(false)
-                    }
+                choices.addView(choice(name(engine), current() == engine) {
+                    if (engine == null || followDefault) preferences.lookupEngine = engine
+                    else preferences.searchEngine = engine
+                    value.text = name(engine)
+                    collapse?.invoke()
                 })
             }
         }
-        header.setOnClickListener { expand(choices.visibility != View.VISIBLE) }
-        content.addView(header)
-        content.addView(choices)
+        search.addView(column().apply {
+            addView(header)
+            addView(choices)
+        })
     }
     engineSetting(R.string.default_search_engine, false)
     engineSetting(R.string.lookup_search_engine, true)
-    fun setting(label: Int, value: Boolean, change: (Boolean) -> Unit) {
-        content.addView(Switch(context).apply {
+
+    fun switchColors(on: Int, off: Int) = ColorStateList(
+        arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(on, off)
+    )
+    val thumb = switchColors(if (dark) accent else purple, Color.WHITE)
+    val track = switchColors(accent, muted).withAlpha(104)
+    fun LinearLayout.setting(label: Int, value: Boolean, change: (Boolean) -> Unit) {
+        addView(Switch(context).apply {
             text = getString(label)
             textSize = 16f
             setTextColor(ink)
-            setPadding(dp(14), dp(4), dp(14), dp(4))
-            minimumHeight = dp(54)
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+            minimumHeight = dp(56)
+            switchPadding = dp(12)
+            thumbTintList = thumb
+            trackTintList = track
             isChecked = value
             setOnCheckedChangeListener { _, enabled -> change(enabled) }
         })
     }
-    setting(R.string.bottom_address, preferences.addressBarAtBottom) {
-        preferences.addressBarAtBottom = it
-        refreshSurfaces()
+    panelGroup(content, R.string.panels_appearance).apply {
+        setting(R.string.bottom_address, preferences.addressBarAtBottom) {
+            preferences.addressBarAtBottom = it
+            refreshSurfaces()
+        }
+        setting(R.string.compact_toolbar, preferences.compactToolbar) {
+            preferences.compactToolbar = it
+            refreshSurfaces()
+        }
+        setting(R.string.dark_appearance, preferences.darkAppearance) {
+            preferences.darkAppearance = it
+            dialog.dismiss()
+            refreshSurfaces()
+        }
     }
-    setting(R.string.compact_toolbar, preferences.compactToolbar) {
-        preferences.compactToolbar = it
-        refreshSurfaces()
+    panelGroup(content, R.string.panels_browsing_privacy).apply {
+        setting(R.string.block_trackers, preferences.blockingEnabled) { preferences.blockingEnabled = it }
+        setting(R.string.lock_private, preferences.privateTabsLocked) {
+            dialog.dismiss()
+            changePrivateLock(it)
+        }
+        setting(R.string.desktop_site, preferences.desktopSite, ::setDesktop)
+        addView(actionRow(R.drawable.ic_globe, getString(R.string.set_default)) {
+            dialog.dismiss()
+            requestDefaultBrowser()
+        })
     }
-    setting(R.string.dark_appearance, preferences.darkAppearance) {
-        preferences.darkAppearance = it
-        dialog.dismiss()
-        refreshSurfaces()
+    panelGroup(content, R.string.panels_data).apply {
+        addView(actionRow(R.drawable.ic_data_export, getString(R.string.export_data)) {
+            dialog.dismiss()
+            transferData(true)
+        }.apply { contentDescription = getString(R.string.export_data) })
+        addView(actionRow(R.drawable.ic_data_import, getString(R.string.import_data)) {
+            dialog.dismiss()
+            transferData(false)
+        })
+        addView(panelAction(R.drawable.ic_trash, getString(R.string.clear_data), danger) {
+            AlertDialog.Builder(dialog.context).setTitle(R.string.clear_data)
+                .setMessage(R.string.clear_data_confirm)
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.clear) { _, _ ->
+                    dialog.dismiss()
+                    store.clearHistory()
+                    store.clearArchived()
+                    CookieManager.getInstance().removeAllCookies(null)
+                    refreshSurfaces()
+                    showNotice(getString(R.string.cleared_data))
+                }.show().getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(danger)
+        })
     }
-    setting(R.string.block_trackers, preferences.blockingEnabled) { preferences.blockingEnabled = it }
-    setting(R.string.desktop_site, preferences.desktopSite, ::setDesktop)
-    setting(R.string.lock_private, preferences.privateTabsLocked) {
-        dialog.dismiss()
-        changePrivateLock(it)
-    }
-    content.addView(actionRow(R.drawable.ic_globe, getString(R.string.set_default)) {
-        dialog.dismiss()
-        requestDefaultBrowser()
-    })
-    content.addView(actionRow(R.drawable.ic_share, getString(R.string.export_data)) {
-        dialog.dismiss()
-        transferData(true)
-    }.apply { contentDescription = getString(R.string.export_data) })
-    content.addView(actionRow(R.drawable.ic_down, getString(R.string.import_data)) {
-        dialog.dismiss()
-        transferData(false)
-    })
-    content.addView(actionRow(R.drawable.ic_trash, getString(R.string.clear_data)) {
-        dialog.dismiss()
-        AlertDialog.Builder(this@showSettings).setTitle(R.string.clear_data)
-            .setMessage(R.string.clear_data_confirm)
-            .setNegativeButton(R.string.cancel, null)
-            .setPositiveButton(R.string.clear) { _, _ ->
-                store.clearHistory()
-                store.clearArchived()
-                CookieManager.getInstance().removeAllCookies(null)
-                refreshSurfaces()
-                showNotice(getString(R.string.cleared_data))
-            }.show()
-    })
     dialog = sheet(getString(R.string.settings), ScrollView(context).apply { addView(content) })
 }

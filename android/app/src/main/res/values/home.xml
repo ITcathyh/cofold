@@ -7,7 +7,6 @@
     <string name="home_pinned">Pinned</string>
     <string name="home_continue">Continue browsing</string>
     <string name="home_all">See all</string>
-    <string name="home_empty">Your recently visited pages will appear here.</string>
     <string name="home_just_now">Just now</string>
     <string name="home_visit">%1$s · %2$s</string>
 </resources>
